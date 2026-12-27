@@ -26,7 +26,7 @@ and `data/`, which some checks need.
   chat and on the issue alike. Never run a command that writes to the real `data/` unless the
   maintainer asks for that exact command.
 - Anything that changes the maintainer's numbers is a decision for them, however clear the
-  recommendation. Don't answer a decision without their reply.
+  recommendation. Don't answer a decision without their reply (step 1 says what isn't one).
 - A task's part a session may do is only what the maintainer's standing approvals cover (their
   memory notes and AGENTS.md): anything else is left in the comment for them.
 
@@ -52,7 +52,10 @@ changes are filed: do that, step 6), and what it points at:
   unless the maintainer's standing approvals cover it).
 
 Check that the question still stands: a later commit on `main`, a merged PR or another issue
-may have settled it already. Then say so in the answer rather than asking.
+may have settled it already. Then say so in the answer rather than asking. So does a rule: a choice
+that `ship-pr` ("Asking from a headless session") lets a worker take itself isn't put to the
+maintainer (#547). Answer it with its recommendation, say in the note that the rule decided it and not
+the maintainer, and name it in the report. When in doubt, ask.
 
 ## 2. Sort each into one of three kinds
 
@@ -128,7 +131,9 @@ Then relabel:
 - remove `needs-maintainer`, and `on-hold` if the issue has it;
 - (an issue whose title and description `show` hides never gets a worker, `ready` or not: open a
   new one in your own words if the maintainer wants it done);
-- a retro's issue (label `retro`) never gets `ready`: open an ordinary issue for each approved
+- a retro's issue (label `retro`) never gets `ready`. Its question is only about the proposals that
+  need the maintainer: the others are issues already, named above the question, so don't open them
+  again (#547). Open an ordinary issue for each approved
   change (`ship-pr`, step 0: the proposal's change, evidence and the number it should move, with its
   own status label), name them in a comment on the retro, or say that none was approved, and close it.
   It keeps `needs-maintainer` until then, and no other retro starts while it is open;

@@ -84,7 +84,7 @@ class FakeGh:
         if base in self.fail:
             raise orc.GhError(1, ["gh", "api", path], "", "gh: Server Error (HTTP 502)")
         if args:
-            return self.write(base, [a for a in args if a != "-f"])
+            return self.write(base, [a for a in args if a not in {"-f", "-X", "PATCH"}])
         if base == R:
             return {"full_name": "acme/tik", "created_at": self.created}
         if base.startswith(f"{R}/pulls?state=closed"):
@@ -112,10 +112,16 @@ class FakeGh:
                 sent[key] = value
         self.writes.append((path, sent))
         if path == f"{R}/issues":
-            made = issue(900, *sent["labels[]"], body=sent["body"], created=ago())
+            made = issue(
+                900 + len(self.issues), *sent["labels[]"], body=sent["body"], created=ago()
+            )
             self.issues.append(made)
             return made
         number = int(path.split("/")[4])
+        if "state" in sent:
+            [raw] = [i for i in self.issues if i["number"] == number]
+            raw |= {"state": sent["state"], "labels": [{"name": n} for n in sent["labels[]"]]}
+            return raw
         self.comments.setdefault(number, []).append(OWNER | {"body": sent["body"]})
         return {}
 
@@ -268,6 +274,20 @@ def test_a_retro_that_posted_is_stopped_and_reported(capsys: pytest.CaptureFixtu
     gh.pulls = merged_since(25, hours=-0.1)
     step(run)
     assert claude.count("--bg") == 2
+
+
+def test_a_retro_with_nothing_to_answer_asks_for_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh, claude = FakeGh(), FakeClaude()
+    run = runner(gh, claude)
+    step(run)
+    gh.issues.append(closed_retro(-1, 77))
+    claude.sessions[0]["status"] = "idle"
+    step(run)
+    said = capsys.readouterr().out
+    assert "the retro is done: #77, with nothing to answer" in said
+    assert "just questions" not in said
 
 
 def test_a_failed_retro_is_reported_once_and_not_tried_again(
@@ -893,7 +913,26 @@ BLOCK = """<!-- tik-question -->
 - **b.** None
 
 **Recommendation:** a, because it is cheap."""
-TEXT = f"## What stands out\n\nReviews got slower.\n\n### Proposal 1: shorter briefs\n\n{BLOCK}\n"
+
+
+def proposal(n: int, needs: str = "yes, because it costs money", **changed: str) -> str:
+    """A proposal; `changed` replaces a field (`done_when`, ...), or leaves it out when empty."""
+    fields = {
+        "change": "in `scripts/dashboard.py`, show less.",
+        "evidence": "#5 took long; the `review-pr` skill was fine.",
+        "should_move": "review time, from 15 to 10 minutes.",
+        "needs_the_maintainer": needs,
+        "done_when": "The page is shorter:\n  - a test covers it.",
+        "touches": "`scripts/dashboard.py`, `backend/tests/test_dashboard.py`",
+    } | changed
+    said = [f"- **{k.capitalize().replace('_', ' ')}:** {v}" for k, v in fields.items() if v]
+    return f"### Proposal {n}: shorter briefs {n}\n\n" + "\n".join(said) + "\n\n"
+
+
+INTRO = "## What stands out\n\nReviews got slower.\n\n"
+NO = "no, because only the page changes"
+TEXT = f"{INTRO}{proposal(1)}{BLOCK}\n"
+QUIET = f"{INTRO}{proposal(1, NO)}{proposal(2, NO)}"
 
 
 @pytest.fixture
@@ -945,7 +984,27 @@ def test_post_needs_fresh_numbers(saved: Path, tmp_path: Path) -> None:
         (TEXT.replace(BLOCK, ""), "no question block"),
         (TEXT.replace("- **b.** None\n", ""), "no question block"),
         (TEXT.replace("a, because", "All, because"), "recommendation"),
-        ("### Proposal 2: x\n### Proposal 3: x\n### Proposal 4: x\n" + TEXT, "4 proposals"),
+        (proposal(2) + proposal(3) + proposal(4) + TEXT, "4 proposals"),
+        (proposal(1) + TEXT, "each with its own number"),
+        (TEXT.replace("### Proposal 1:", "## Proposal 1:"), "heading"),
+        (TEXT + proposal(2, NO), "above the question"),
+        (INTRO + proposal(1, "") + BLOCK, "lacks Needs the maintainer"),
+        (INTRO + proposal(1, "") + "\n", "lacks Needs the maintainer"),
+        (INTRO + proposal(1, "perhaps, who knows") + BLOCK, "takes yes or no"),
+        (INTRO + proposal(1, "no") + BLOCK, "takes yes or no"),
+        (INTRO + proposal(1, f"{NO}\n- **Needs the maintainer:** yes, x"), "twice"),
+        (INTRO + proposal(1, evidence="") + BLOCK, "lacks Evidence"),
+        (INTRO + proposal(1, NO, touches=""), "lacks Touches"),
+        (INTRO + proposal(1, NO, done_when=""), "lacks Done when"),
+        (QUIET.replace("shorter briefs 1", "x" * 121), "a name of at most 120"),
+        (INTRO + proposal(1, NO, touches="the page"), "only backticked paths"),
+        (INTRO + proposal(1, NO, touches="`scripts/*`"), "only backticked paths"),
+        (INTRO + proposal(1, NO, touches="`docs/../x.py`"), "only backticked paths"),
+        (INTRO + proposal(1, NO, touches="`backend/tests/`"), "too wide a folder"),
+        (INTRO + proposal(1, NO) + "<!-- tik-retro-proposal 1.1 -->", "only scripts write"),
+        (QUIET + BLOCK, "though no proposal needs"),
+        (INTRO + BLOCK, "though no proposal needs"),
+        (QUIET + proposal(3), "no question block"),
         ("See acme/elsewhere#4.\n" + TEXT, "another repository"),
         ("See https://github.com/acme/elsewhere/pull/4.\n" + TEXT, "another repository"),
         ("As tik-neighbour does.\n" + TEXT, "another repository"),
@@ -962,6 +1021,127 @@ def test_post_refuses(
     assert retro.post(text, gh, saved, others={"tik-neighbour"}, now=NOW) == 1
     assert reason in capsys.readouterr().out
     assert gh.writes == []
+
+
+@pytest.mark.parametrize(
+    ("changed", "named"),
+    [
+        ({"touches": "`.agents/skills/review-pr/SKILL.md`"}, ".agents/skills/review-pr"),
+        ({"touches": "`.github/workflows/ci.yml`"}, ".github"),
+        ({"touches": "`./AGENTS.md`"}, "AGENTS.md"),
+        ({"touches": "`.agents/skills/`"}, ".agents/skills/review-pr"),  # a folder that holds one
+        ({"touches": "`scripts`"}, "scripts/check_privacy.py"),
+        ({"touches": "`backend/src/tik/api/deps.py`"}, "backend/src"),
+        ({"touches": "`scripts/retro.py`"}, "scripts/retro.py"),
+        ({"change": "shorten the `review-pr` skill."}, ".agents/skills/review-pr"),
+        ({"change": "one rule less in agents.md."}, "AGENTS.md"),
+        ({"done_when": "`.github/workflows/ci.yml` runs less."}, ".github"),
+    ],
+)
+def test_a_guarded_file_needs_the_maintainer(changed: dict[str, str], named: str) -> None:
+    [reason, *_] = retro.refuse(INTRO + proposal(1, NO, **changed), "acme/tik", ())
+    assert f"`{named}`" in reason
+    assert "not needing the maintainer" in reason
+    assert retro.refuse(INTRO + proposal(1, **changed) + BLOCK, "acme/tik", ()) == []
+
+
+def test_files_that_hold_other_things_too_are_not_guarded() -> None:
+    touches = "`.agents/skills/ship-pr/SKILL.md`, `scripts/orchestrate.py` and `docs/plan/`."
+    assert retro.refuse(INTRO + proposal(1, NO, touches=touches), "acme/tik", ()) == []
+    assert all((SCRIPTS.parent / item).exists() or "local" in item for item in retro.GUARDED)
+
+
+def filed(gh: FakeGh) -> list[dict[str, Any]]:
+    return [
+        sent
+        for path, sent in gh.writes
+        if path == f"{R}/issues" and "retro" not in sent["labels[]"]
+    ]
+
+
+def test_a_retro_with_no_question_files_its_issues_and_is_closed(
+    saved: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh()
+    assert retro.post(QUIET, gh, saved, others=(), now=NOW) == 0
+    assert "posted #900, and closed it" in capsys.readouterr().out
+    first, second = filed(gh)
+    assert first["labels[]"] == second["labels[]"] == ["ready", "enhancement"]
+    assert first["title"] == "Shorter briefs 1"
+    # A worker can start on it, and knows where it came from.
+    made = orc.Issue.from_api(gh.issues[1])
+    assert orc.check(made) == []
+    assert made.touches == {"scripts/dashboard.py", "backend/tests/test_dashboard.py"}
+    assert orc.section(made.body, "Done when").startswith("The page is shorter:\n  - a test")
+    assert "Proposal 1 of the retro #900" in made.body
+    assert "only the page changes" in made.body
+    # The retro names them, asks nothing and is closed without the label.
+    [comment] = gh.comments[900]
+    assert "- Proposal 1: #901\n- Proposal 2: #902" in comment["body"]
+    assert orc.latest_question([comment]) is None
+    assert gh.issues[0]["state"] == "closed"
+    assert gh.issues[0]["labels"] == [{"name": "retro"}]
+    assert "Once answered" not in gh.issues[0]["body"]
+
+
+def test_the_next_retro_finds_one_that_was_closed_at_once(saved: Path, tmp_path: Path) -> None:
+    gh = FakeGh()
+    assert retro.post(QUIET, gh, saved, others=(), now=NOW) == 0
+    due, why = orc.retro_due(gh, NOW)
+    assert (due, "since #900" in why) == (False, True)
+    data = retro.collect(gh, NOW + timedelta(hours=1), root=tmp_path)
+    assert data["last_number"] == 900
+    assert "merged" in data["last"]
+
+
+def test_no_proposal_closes_the_retro(saved: Path) -> None:
+    gh = FakeGh()
+    assert retro.post(INTRO, gh, saved, others=(), now=NOW) == 0
+    assert filed(gh) == []
+    assert gh.issues[0]["state"] == "closed"
+
+
+def test_only_the_proposals_that_need_the_maintainer_wait(saved: Path) -> None:
+    gh = FakeGh()
+    text = f"{INTRO}{proposal(1, NO)}{proposal(2)}{BLOCK}"
+    assert retro.post(text, gh, saved, others=(), now=NOW) == 0
+    assert [sent["title"] for sent in filed(gh)] == ["Shorter briefs 1"]
+    [comment] = gh.comments[900]
+    assert "Proposal 1: #901" in comment["body"]
+    assert "Proposal 2: #" not in comment["body"]
+    question = orc.latest_question([comment])
+    assert (question.text, question.recommended) == ("Which of these?", "a")
+    assert gh.issues[0]["state"] == "open"
+    assert {"name": "needs-maintainer"} in gh.issues[0]["labels"]
+
+
+@pytest.mark.parametrize("broken", ["second issue", "comment", "close"])
+def test_a_post_cut_short_is_finished_without_opening_anything_twice(
+    broken: str, saved: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGh()
+
+    def flaky(path: str, *args: str) -> Any:
+        stop = {
+            "second issue": path == f"{R}/issues" and len(gh.issues) == 2,
+            "comment": bool(args) and path.endswith("/comments"),
+            "close": "PATCH" in args,
+        }
+        if stop[broken]:
+            raise orc.GhError(1, ["gh", "api", path], "", "HTTP 502")
+        return gh(path, *args)
+
+    assert retro.post(QUIET, flaky, saved, others=(), now=NOW) == 1
+    assert "post the same text again" in capsys.readouterr().out
+    assert {"name": "needs-maintainer"} in gh.issues[0]["labels"]  # not forgotten if it ends here
+    other = QUIET.replace("Reviews got slower", "Something else")
+    assert retro.post(other, gh, saved, others=(), now=NOW) == 1
+    assert "another text" in capsys.readouterr().out
+    assert retro.post(QUIET, gh, saved, others=(), now=NOW) == 0
+    assert [i["number"] for i in gh.issues] == [900, 901, 902]
+    assert len(gh.comments[900]) == 1
+    assert "- Proposal 1: #901\n- Proposal 2: #902" in gh.comments[900][0]["body"]
+    assert gh.issues[0]["state"] == "closed"
 
 
 def test_naming_this_repository_is_fine() -> None:
@@ -1004,3 +1184,4 @@ def test_the_skill_shows_a_text_that_post_takes() -> None:
     example = re.search(r"post <<'EOF'\n(.*?)\nEOF", skill, re.DOTALL)
     assert example is not None
     assert retro.refuse(example[1], "acme/tik", ()) == []
+    assert [p.waits for p in retro.proposals(example[1])] == [False, True]

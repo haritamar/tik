@@ -120,8 +120,17 @@ your own issue, naming the other, so that whoever merges second expects the reba
 
 ### Asking from a headless session
 
-A worker started by `just orchestrate` (`scripts/orchestrate.py`) has no one reading its chat.
-When it must stop and ask (AGENTS.md, Workflow), it posts one comment on the issue with this
+A worker started by `just orchestrate` (`scripts/orchestrate.py`) has no one reading its chat, and a
+question can hold its issue back for days. So first decide whether it is one (#547):
+
+- **Take the recommendation yourself** when it is clear and the choice is easy to change later (a
+  name, a layout, a default that changes no number, how code is split). Write what you chose, the
+  alternatives and why in the PR body and in the plan, and go on.
+- **Ask** about what AGENTS.md ("Workflow") lists, above all anything that changes numbers or what a
+  report means; about privacy, access, the merge rules or cost; about what can't be undone; and when
+  no option is clearly better. When in doubt whether one of these is touched, ask.
+
+When it must stop and ask, it posts one comment on the issue with this
 block, so `just questions` can show the options and take the answer with one key:
 
 ```markdown
