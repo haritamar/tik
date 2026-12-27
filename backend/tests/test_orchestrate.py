@@ -1265,6 +1265,43 @@ def test_a_worker_whose_transcripts_cannot_be_read_is_kept(
     assert claude.stopped() == [] and gh.writes() == [] and 7 in runner.workers
 
 
+@pytest.mark.parametrize("whose", ["worker", "agent"])
+def test_a_last_entry_longer_than_the_tail_still_tells_its_time(
+    transcripts: Any, clock: list[float], monkeypatch: pytest.MonkeyPatch, whose: str
+) -> None:
+    """A tool result with a large image, say (#563)."""
+    monkeypatch.setattr(orc, "TAIL", 1000)
+    long = said("x" * 5000, 3 * HOUR)
+    if whose == "worker":
+        entry = transcripts(session(7), said("Hm", 5 * HOUR), long, {"type": "cost-state"})
+    else:  # its file is new, but the entry in it isn't
+        entry = transcripts(session(7), said("Hm", 5 * HOUR))
+        agent_writes(entry, "agent-a.jsonl", json.dumps(long) + "\n")
+    assert orc.last_entry(orc.Session.from_json(entry)) == orc.stamp(long["timestamp"])
+    runner, _, claude = silent_runner(entry)
+    look_over_grace(runner, clock)
+    assert claude.stopped() == ["s7"]
+
+
+def test_a_long_transcript_without_times_is_read_once_to_its_start(
+    transcripts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orc, "TAIL", 1000)
+    sizes: list[int] = []
+    read = orc.last_lines
+
+    def counted(path: Path, size: int) -> Any:
+        sizes.append(size)
+        assert len(sizes) < 9, "it doesn't stop"
+        return read(path, size)
+
+    monkeypatch.setattr(orc, "last_lines", counted)
+    entry = transcripts(session(7), *[{"type": "cost-state"}] * 200)
+    assert 4000 < orc.transcript_path(orc.Session.from_json(entry)).stat().st_size < 8000
+    assert orc.last_entry(orc.Session.from_json(entry)) is None
+    assert sizes == [1000, 2000, 4000, 8000]
+
+
 def test_an_agents_folder_that_cannot_be_listed_is_unreadable(
     transcripts: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

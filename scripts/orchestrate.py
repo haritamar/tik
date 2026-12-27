@@ -127,7 +127,7 @@ LIMIT_SLACK = timedelta(minutes=2)  # after the usage limit's reset, before a wo
 # An ordinary answer in any worker's session this long after the limit's message lifts it early
 # (more usage was bought, say). Sooner, the answer may have been under way when the limit hit.
 LIMIT_LIFTED = timedelta(minutes=5)
-TAIL = 1_000_000  # bytes read from a transcript's end: its last reply is there
+TAIL = 1_000_000  # bytes read (first) from a transcript's end: its last reply is there
 PENDING = "pending"  # when a review not yet submitted was posted
 FOLLOW_UP = "follow-up"
 RETRO = "retro"  # the label of a retro's issue, and its session's name (#215)
@@ -881,22 +881,27 @@ def transcript_path(session: Session) -> Path:
     return folder / f"{session.transcript}.jsonl"
 
 
-def last_lines(path: Path) -> list[bytes]:
-    """The lines at a transcript's end, the last one first."""
+def last_lines(path: Path, size: int) -> list[bytes]:
+    """The lines in a transcript's last `size` bytes, the last one first."""
     with path.open("rb") as file:
-        file.seek(max(file.seek(0, os.SEEK_END) - TAIL, 0))
+        file.seek(max(file.seek(0, os.SEEK_END) - size, 0))
         return file.read().splitlines()[::-1]
 
 
 def last_stamp(path: Path) -> datetime | None:
     """When a transcript's last entry was written. The file's own time doesn't tell: Claude Code
-    adds lines with no time of their own, also when it stops a session."""
-    for line in last_lines(path):
-        try:
-            return stamp(json.loads(line)["timestamp"])
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
-    return None
+    adds lines with no time of their own, also when it stops a session. One entry can be longer than
+    TAIL (a large image), so more is read until a time is found, up to the whole file (#563)."""
+    size = TAIL
+    while True:
+        for line in last_lines(path, size):
+            try:
+                return stamp(json.loads(line)["timestamp"])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+        if size >= path.stat().st_size:
+            return None
+        size *= 2
 
 
 def last_entry(session: Session) -> datetime | None:
@@ -929,7 +934,7 @@ def last_reply(session: Session) -> Reply | None:
     if not re.fullmatch(r"[\w-]+", session.transcript):
         return None
     try:
-        lines = last_lines(transcript_path(session))
+        lines = last_lines(transcript_path(session), TAIL)
     except OSError:
         return None
     for line in lines:
