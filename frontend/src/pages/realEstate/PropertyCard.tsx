@@ -103,7 +103,9 @@ export function missingOf(
   const rented = property.occupancy === "rented";
   return [
     ...(bought ? [] : (["purchase"] as const)),
-    ...(bought && figures && !isSome(figures.purchase_costs) ? (["costs"] as const) : []),
+    ...(bought && figures && figures.purchase_costs !== null && !isSome(figures.purchase_costs)
+      ? (["costs"] as const)
+      : []),
     ...(property.index_series === null
       ? [property.country === "IL" ? ("city" as const) : ("area" as const)]
       : []),

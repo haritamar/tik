@@ -10,6 +10,8 @@ For a period (a calendar year, or the part of it the property was held):
 - Capital return = (V1 - V0 - deposits) / D, which rests on the estimated values.
 - Their sum is the period's total return.
 - All of it is before the income tax on the rent, which is an amount of its own (#465).
+- A property in dollars can have costs its owner paid in shekels (#466): each is converted at the
+  rate of its day before anything is added up. What needs a rate that isn't stored is None.
 
 A property with no purchase starts from its first known value: that is V0 of its first period, and
 no money put in.
@@ -17,9 +19,11 @@ no money put in.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 from tik.analytics.flows import DAY, AccountData
 from tik.analytics.known import has_begun, settle, since
@@ -61,8 +65,10 @@ class Period:
     start: date
     end: date
     partial: bool  # a calendar year it wasn't held in full
-    put_in: Decimal  # money put into the property
-    change: Decimal  # in value, less the money put in
+    # Money put into the property. None, like all that is made from it, when a row of the period in
+    # another currency has no exchange rate; so are the net rent and the income tax.
+    put_in: Decimal | None
+    change: Decimal | None  # in value, less the money put in
     net_rent: Decimal | None
     income: float | None
     capital: float | None
@@ -91,11 +97,11 @@ class Figures:
 
     periods: list[Period]  # the oldest first
     first_value: Decimal | None  # what it starts from without a purchase
-    put_in: Decimal  # all the money put into it
-    change: Decimal  # in value since its start, less the money put in
+    put_in: Decimal | None  # all the money put into it
+    change: Decimal | None  # in value since its start, less the money put in
     net_rent: Decimal | None
     income_tax: Decimal | None  # as each period's
-    purchase_costs: Decimal  # those counted: a file's, or else those typed in the form
+    purchase_costs: Decimal | None  # those counted: a file's, or else those typed in the form
     costs_in_rows: bool  # a file states them
     last_rent: date | None
     held: Decimal  # the cash a manager holds for the owner, beside the value
@@ -105,6 +111,7 @@ class Figures:
     owed_ils: Decimal | None  # on its mortgage and of its price; None also while not known
     to_seller_ils: Decimal | None  # of that, of its price still to pay to the seller
     cash_on_cash: CashOnCash | None  # None with no such year, or with nothing owed
+    missing_rate: bool  # an amount above is None for want of the rate of a row's day
 
 
 def _weight(day: date, start: date, end: date) -> Decimal:
@@ -112,39 +119,79 @@ def _weight(day: date, start: date, end: date) -> Decimal:
     return Decimal((end - day).days + 1) / Decimal((end - start).days + 1)
 
 
-def _ratio(part: Decimal, whole: Decimal) -> float | None:
-    return float(part / whole) if whole > 0 else None
+def _ratio(part: Decimal | None, whole: Decimal | None) -> float | None:
+    return None if part is None or whole is None or whole <= 0 else float(part / whole)
 
 
-def _deposits(d: AccountData, home: Home) -> list[tuple[date, Decimal]]:
-    """The money put into it, not what its loan was paid. One a manager paid is a negative row."""
-    found = [(home.start, first_value(home))] if home.has_purchase else []
-    return found + [(t.value_date, abs(t.amount_ccy)) for t in d.transactions
-                    if t.property_item in PUT_IN]  # fmt: skip
+def _total(parts: Iterable[Decimal | None]) -> Decimal | None:
+    """Their sum; None when one isn't known."""
+    out = ZERO
+    for part in parts:
+        if part is None:
+            return None
+        out += part
+    return out
 
 
-def _net_rent(d: AccountData) -> list[Transaction]:
-    return [t for t in d.transactions if t.property_item in NET_RENT]
+class _Rates:
+    """Works out figures that may need an exchange rate, and remembers whether one was missing."""
+
+    def __init__(self) -> None:
+        self.missing = False
+
+    def known[T](self, compute: Callable[[], T]) -> T | None:
+        try:
+            return compute()
+        except MarketError:
+            self.missing = True
+            return None
 
 
-def _income_tax(d: AccountData, home: Home, start: date, end: date) -> Decimal | None:
+def _convert(market: Market, amount: Decimal, currency: str, day: date, to: str) -> Decimal:
+    return market.convert(amount, currency, day, to) if amount else amount
+
+
+def _sum(rows: Iterable[Transaction], market: Market, to: str) -> Decimal:
+    """What the rows come to, each at the rate of the day it counts on."""
+    return sum((_convert(market, t.amount_ccy, t.currency, t.value_date, to) for t in rows), ZERO)
+
+
+def _deposits(
+    d: AccountData, home: Home, start: date, end: date, market: Market, to: str
+) -> list[tuple[date, Decimal]]:
+    """The money put into it on those days, not what its loan was paid. One a manager paid is a
+    negative row."""
+    found = [(home.start, first_value(home), home.currency)] if home.has_purchase else []
+    found += [(t.value_date, abs(t.amount_ccy), t.currency) for t in d.transactions
+              if t.property_item in PUT_IN]  # fmt: skip
+    return [(day, _convert(market, amount, currency, day, to))
+            for day, amount, currency in found if start <= day <= end]  # fmt: skip
+
+
+def _net_rent(d: AccountData, start: date, end: date, market: Market, to: str) -> Decimal:
+    found = [t for t in d.transactions
+             if t.property_item in NET_RENT and start <= t.value_date <= end]  # fmt: skip
+    return _sum(found, market, to)
+
+
+def _income_tax(
+    d: AccountData, home: Home, start: date, end: date, market: Market
+) -> Decimal | None:
     """The income tax paid on those days less what was refunded, whichever year's rent it is on.
     None without any, and for a home its owner lives in, which has no rent shown either."""
-    found = [t.amount_ccy for t in d.transactions
+    found = [t for t in d.transactions
              if t.property_item in INCOME_TAX and start <= t.value_date <= end]  # fmt: skip
-    return -sum(found, ZERO) if found and not home.lived_in else None
+    return -_sum(found, market, home.currency) if found and not home.lived_in else None
 
 
-def _period(
-    d: AccountData, home: Home, start: date, end: date, market: Market | None
-) -> tuple[Decimal, Decimal, Decimal, Decimal]:
-    """The period's D, the money put in, the change in value less it, and the net rent: in the
-    property's currency, or with `market` in shekels, each amount at its own day's rate."""
+def _capital(
+    d: AccountData, home: Home, start: date, end: date, market: Market, to: str
+) -> tuple[Decimal, Decimal, Decimal]:
+    """The period's D, the money put in and the change in value less it, in `to`: each amount at
+    its own day's rate."""
 
     def money(amount: Decimal, day: date) -> Decimal:
-        if market is None or not amount:
-            return amount
-        return market.convert(amount, home.currency, day, SHEKEL)
+        return _convert(market, amount, home.currency, day, to)
 
     before = date.fromordinal(start.toordinal() - 1)
     if start > home.start:
@@ -152,28 +199,27 @@ def _period(
     else:
         opening = ZERO if home.has_purchase else money(first_value(home), start)
     base, put_in = opening, ZERO
-    for day, amount in _deposits(d, home):
-        if start <= day <= end:
-            converted = money(amount, day)
-            put_in += converted
-            base += converted * _weight(day, start, end)
-    rent = sum((money(t.amount_ccy, t.value_date) for t in _net_rent(d)
-                if start <= t.value_date <= end), ZERO)  # fmt: skip
-    return base, put_in, money(home.value(end), end) - opening - put_in, rent
+    for day, amount in _deposits(d, home, start, end, market, to):
+        put_in += amount
+        base += amount * _weight(day, start, end)
+    return base, put_in, money(home.value(end), end) - opening - put_in
 
 
-def _periods(d: AccountData, home: Home, market: Market, end: date) -> list[Period]:
+def _periods(d: AccountData, home: Home, market: Market, end: date, rates: _Rates) -> list[Period]:
     out: list[Period] = []
-    paid = ZERO  # by the end of each period
+    paid: Decimal | None = ZERO  # by the end of each period
     for year in range(home.start.year, end.year + 1):
         start, last = max(date(year, 1, 1), home.start), min(date(year, 12, 31), end)
-        base, put_in, change, rent = _period(d, home, start, last, None)
-        paid += put_in
+        own = partial(_capital, d, home, start, last, market, home.currency)
+        base, put_in, change = rates.known(own) or (None, None, None)
+        rent = rates.known(partial(_net_rent, d, start, last, market, home.currency))
+        paid = _total((paid, put_in))
         in_shekels: float | None = None
         rented = not home.lived_in
         if rented and home.currency != SHEKEL:
             try:
-                ils_base, _, ils_change, ils_rent = _period(d, home, start, last, market)
+                ils_base, _, ils_change = _capital(d, home, start, last, market, SHEKEL)
+                ils_rent = _net_rent(d, start, last, market, SHEKEL)
                 in_shekels = _ratio(ils_change + ils_rent, ils_base)
             except MarketError:
                 pass  # no rate that far back
@@ -184,10 +230,10 @@ def _periods(d: AccountData, home: Home, market: Market, end: date) -> list[Peri
             net_rent=rent if rented else None,
             income=_ratio(rent, base) if rented else None,
             capital=_ratio(change, base),
-            total=_ratio(change + rent, base) if rented else None,
+            total=_ratio(_total((change, rent)), base) if rented else None,
             yield_on_cost=_ratio(rent, paid) if rented and home.has_purchase else None,
             total_ils=in_shekels,
-            income_tax=_income_tax(d, home, start, last),
+            income_tax=rates.known(partial(_income_tax, d, home, start, last, market)),
         ))  # fmt: skip
     return out
 
@@ -210,13 +256,13 @@ def _cash_on_cash(
                 and year.start <= t.value_date <= year.end), ZERO)  # fmt: skip
     own: Decimal | None = None
     if home.has_purchase and mortgage.known_from <= home.start:
-        put_in = sum((p.put_in for p in periods if p.end <= year.end), ZERO)
+        put_in = _total(p.put_in for p in periods if p.end <= year.end)
         if any(p.by_mortgage for p in home.payments):  # lent on those payments' days
             borrowed = mortgage.opening + mortgage.for_purchase
         else:
             borrowed = mortgage.owed_before_payments(home.start)
         # What of the price is still to pay by then isn't the owner's money yet.
-        own = put_in - borrowed - home.to_seller(year.end)
+        own = None if put_in is None else put_in - borrowed - home.to_seller(year.end)
     left = year.net_rent - paid
     return CashOnCash(
         start=year.start, end=year.end, net_rent=year.net_rent, paid=paid, left=left,
@@ -240,7 +286,8 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
     if home is None or home.start > end:
         return None
     d.transactions = [t for t in d.transactions if t.value_date <= end]
-    periods = _periods(d, home, market, end)
+    rates = _Rates()
+    periods = _periods(d, home, market, end, rates)
     stated = [t for t in d.transactions if t.property_item is PropertyItem.PURCHASE_COSTS]
     rents = [t.value_date for t in d.transactions if t.property_item is PropertyItem.RENT]
     abroad = home.currency != SHEKEL
@@ -258,11 +305,11 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
     return Figures(
         periods=periods,
         first_value=None if home.has_purchase else first_value(home),
-        put_in=sum((p.put_in for p in periods), ZERO),
-        change=sum((p.change for p in periods), ZERO),
-        net_rent=None if home.lived_in else sum((p.net_rent or ZERO for p in periods), ZERO),
-        income_tax=_income_tax(d, home, home.start, end),
-        purchase_costs=sum((t.amount_ccy for t in stated), ZERO),
+        put_in=_total(p.put_in for p in periods),
+        change=_total(p.change for p in periods),
+        net_rent=None if home.lived_in else _total(p.net_rent for p in periods),
+        income_tax=rates.known(partial(_income_tax, d, home, home.start, end, market)),
+        purchase_costs=rates.known(partial(_sum, stated, market, home.currency)),
         costs_in_rows=any(not is_typed(t) for t in stated),
         last_rent=max(rents, default=None),
         held=d.held_by_manager(end),
@@ -272,6 +319,7 @@ def property_figures(account: Account, market: Market, end: date) -> Figures | N
         owed_ils=owed_ils,
         to_seller_ils=to_seller_ils,
         cash_on_cash=_cash_on_cash(d, home, periods, end),
+        missing_rate=rates.missing,
     )
 
 

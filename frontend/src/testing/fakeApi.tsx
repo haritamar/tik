@@ -873,6 +873,7 @@ export const FLAT_FIGURES: S["PropertyFiguresOut"] = {
   held: "2500",
   xirr: ret(0.067),
   xirr_ils: null,
+  missing_rate: false,
 };
 
 export const PLACES: S["PlacesOut"] = {

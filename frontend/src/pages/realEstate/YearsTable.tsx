@@ -84,6 +84,23 @@ export function YearsTable({
       </Text>
     );
 
+  /** The change in value, with the money put in under it. */
+  const changeCell = ({ change, put_in }: Pick<PropertyPeriod, "change" | "put_in">) =>
+    change === null || put_in === null ? (
+      "—"
+    ) : (
+      <>
+        <span style={tone(change)}>
+          <Isolated>{money(change, true)}</Isolated>
+        </span>
+        {isSome(put_in) && (
+          <Text component="div" fz={12} c={token("muted")}>
+            {t("realEstate.years.putIn", { amount: money(put_in) })}
+          </Text>
+        )}
+      </>
+    );
+
   const cell = (p: PropertyPeriod, c: Column): ReactNode => {
     const rates = { income: p.income, capital: p.capital, total: p.total, totalIls: p.total_ils };
     if (c === "yield")
@@ -103,19 +120,7 @@ export function YearsTable({
           {taxNote(p.income_tax)}
         </>
       );
-    if (c === "change")
-      return (
-        <>
-          <span style={tone(p.change)}>
-            <Isolated>{money(p.change, true)}</Isolated>
-          </span>
-          {isSome(p.put_in) && (
-            <Text component="div" fz={12} c={token("muted")}>
-              {t("realEstate.years.putIn", { amount: money(p.put_in) })}
-            </Text>
-          )}
-        </>
-      );
+    if (c === "change") return changeCell(p);
     return (
       <span style={{ ...tone(rates[c]), fontWeight: c === "total" ? 600 : undefined }}>
         <Isolated>{pct(rates[c])}</Isolated>
@@ -125,8 +130,10 @@ export function YearsTable({
   const sinceCell = (c: Column): ReactNode => {
     if (c === "total" && xirr !== null)
       return <Isolated>{t("realEstate.years.xirr", { rate: xirr })}</Isolated>;
-    if (c === "netRent" && figures.net_rent !== null)
-      return (
+    if (c === "netRent")
+      return figures.net_rent === null ? (
+        "—"
+      ) : (
         <>
           <span style={tone(figures.net_rent)}>
             <Isolated>{money(figures.net_rent)}</Isolated>
@@ -134,19 +141,7 @@ export function YearsTable({
           {taxNote(figures.income_tax)}
         </>
       );
-    if (c === "change")
-      return (
-        <>
-          <span style={tone(figures.change)}>
-            <Isolated>{money(figures.change, true)}</Isolated>
-          </span>
-          {isSome(figures.put_in) && (
-            <Text component="div" fz={12} c={token("muted")}>
-              {t("realEstate.years.putIn", { amount: money(figures.put_in) })}
-            </Text>
-          )}
-        </>
-      );
+    if (c === "change") return changeCell(figures);
     return null;
   };
   const label = (c: Column) => (
@@ -185,6 +180,7 @@ export function YearsTable({
             {xirr !== null && owesOn(property) && ` ${t("realEstate.years.xirrMortgage")}`}
             {figures.income_tax !== null &&
               ` ${t(xirr === null ? "realEstate.years.beforeTax" : "realEstate.years.xirrTax")}`}
+            {figures.missing_rate && ` ${t("realEstate.years.missingRate")}`}
           </Text>
         </Stack>
       </Group>

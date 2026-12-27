@@ -195,6 +195,30 @@ describe("the Real estate page", () => {
     expect(without).not.toHaveTextContent("only the XIRR");
   });
 
+  it("leaves out amounts whose exchange rate is missing, and says so", async () => {
+    const unknown = { put_in: null, change: null, net_rent: null, income_tax: null };
+    const figures: PropertyFigures = {
+      ...FLAT_FIGURES,
+      ...unknown,
+      purchase_costs: null,
+      costs_in_rows: true,
+      missing_rate: true,
+      periods: FLAT_FIGURES.periods.map((p) =>
+        p.start === "2025-01-01" ? { ...p, ...unknown } : p,
+      ),
+    };
+    serve([FLAT], [figures]);
+    renderWithProviders(<RealEstatePage />);
+    const card = await screen.findByRole("region", { name: "The flat" });
+    expect(card).toHaveTextContent("something was paid in shekels, and there is no exchange rate");
+    const rows = within(card).getAllByRole("row");
+    for (const row of [rows[2], rows[6]])
+      expect(within(row as HTMLElement).getAllByText("—")).toHaveLength(2);
+    expect(missingOf(FLAT, figures, "2026-11-15")).not.toContain("costs");
+    fireEvent.click(screen.getByRole("button", { name: /Edit the details/ }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Their total isn't known");
+  });
+
   it("shows only the capital return of a home its owner lives in", async () => {
     serve([LIVED_IN], [LIVED_IN_FIGURES]);
     renderWithProviders(<RealEstatePage />);

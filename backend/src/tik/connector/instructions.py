@@ -258,8 +258,13 @@ TEXTS: dict[About, Instructions] = {
         send=[
             "A property's rent and costs, as a document states them, with the property's id from "
             "list_accounts as `account_id`.",
-            "For each: its date, its action, `through`, the property's own currency and its "
-            "amount, always positive.",
+            "For each: its date, its action, `through`, its currency and its amount, always "
+            "positive.",
+            "The currency is the property's own. For a property in dollars, these can also be in "
+            "shekels, when the document states shekels and the owner paid or received them "
+            "directly: management_fee, repair, insurance, property_tax, accounting, other_cost, "
+            "income_tax, income_tax_refund and purchase_costs. Send the shekels as they are, and "
+            "tik converts them at the rate of their day.",
             "Actions: " + "; ".join(f"{k}: {v}" for k, v in PROPERTY_ROW_ACTIONS.items()) + ".",
             "`through` says whose hands the money went through: owner when the owner paid or "
             "received it directly, manager when a property manager did for them. deposit, "
@@ -306,7 +311,9 @@ TEXTS: dict[About, Instructions] = {
             "before its purchase. Only a cost of buying and a payment of the price may be: "
             "send the day they were paid, and tik counts them on the purchase day "
             "(in the return since the start, on the day they were paid).",
-            "That every amount is in the property's own currency. Never convert one yourself.",
+            "That every amount is in the property's own currency, but for those that can be in "
+            "shekels. Never convert one yourself: when the document states another currency, tell "
+            "the person that tik can't take that row.",
             "Whether a row looks like a movement tik already has: money the same way, in the same "
             "amount, at most 10 days apart, or 45 for what seldom comes every month (a repair, an "
             "improvement, property tax, income tax or its refund, accounting, a deposit, the costs "

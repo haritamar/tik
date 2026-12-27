@@ -7320,14 +7320,14 @@ export interface components {
       first_value: string | null;
       /**
        * Put In
-       * @description all the money put into it
+       * @description all the money put into it; null as a period's is
        */
-      put_in: string;
+      put_in: string | null;
       /**
        * Change
        * @description in value since its start, less the money put in
        */
-      change: string;
+      change: string | null;
       /** Net Rent */
       net_rent: string | null;
       /**
@@ -7337,9 +7337,9 @@ export interface components {
       income_tax: string | null;
       /**
        * Purchase Costs
-       * @description those counted; 0 when none are known
+       * @description those counted; 0 when none are known, null when one in shekels has no exchange rate
        */
-      purchase_costs: string;
+      purchase_costs: string | null;
       /**
        * Costs In Rows
        * @description they come from a file's rows
@@ -7356,6 +7356,11 @@ export interface components {
       xirr: components["schemas"]["ReturnOut"] | null;
       /** @description in shekels, for a property in another currency; null without the rates */
       xirr_ils: components["schemas"]["ReturnOut"] | null;
+      /**
+       * Missing Rate
+       * @description some amounts above are null, as something paid in shekels has no exchange rate for its day
+       */
+      missing_rate: boolean;
     };
     /** PropertyIn */
     PropertyIn: {
@@ -7590,17 +7595,17 @@ export interface components {
       partial: boolean;
       /**
        * Put In
-       * @description money put into it: price, purchase costs, renovations
+       * @description money put into it: price, purchase costs, renovations; null when a cost of its in shekels has no exchange rate, as is all that uses it
        */
-      put_in: string;
+      put_in: string | null;
       /**
        * Change
        * @description the change in value, less the money put in (estimated)
        */
-      change: string;
+      change: string | null;
       /**
        * Net Rent
-       * @description rent less running costs, without mortgage interest; null when lived in, as are the three returns that use it
+       * @description rent less running costs, without mortgage interest; null when lived in, or when a cost in shekels has no exchange rate, as are the three returns that use it
        */
       net_rent: string | null;
       /** Income */
@@ -7627,7 +7632,7 @@ export interface components {
       total_ils: number | null;
       /**
        * Income Tax
-       * @description income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, or when lived in
+       * @description income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, when lived in, or without the exchange rate of a payment in shekels
        */
       income_tax: string | null;
     };

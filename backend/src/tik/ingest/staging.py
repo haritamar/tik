@@ -27,7 +27,14 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tik.access import lock_portfolio
-from tik.analytics.property_value import FOR_PURCHASE, Home, cash_moved, load_home
+from tik.analytics.market import Market, MarketError
+from tik.analytics.property_value import (
+    FOR_PURCHASE,
+    Home,
+    cash_moved,
+    fits_currency,
+    load_home,
+)
 from tik.config import Settings
 from tik.db.backup import backup_database
 from tik.db.enums import (
@@ -1178,8 +1185,9 @@ class ImportService(Matching):
         return named[0] if len(named) == 1 else None
 
     def _property_conflicts(self, account: Account, result: ParseResult) -> list[Note]:
-        """Why a property can't take these rows: its amounts are all in its own currency, and
-        nothing counts before the day it is known from."""
+        """Why a property can't take these rows: its amounts are in its own currency, but for what
+        the owner of one abroad paid in shekels (`fits_currency`), and nothing counts before the day
+        it is known from."""
         out = []
 
         def listed(rows: list[ParsedTransaction]) -> str:
@@ -1196,13 +1204,19 @@ class ImportService(Matching):
                     )
                 )
             return out  # rows from before the property's first day count in nothing
-        if other := [r for r in result.transactions if r.currency != account.base_currency]:
+        currency = account.base_currency
+        if other := [r for r in result.transactions if not fits_currency(r, currency)]:
+            abroad = currency != "ILS"
             out.append(
                 Note(
-                    "property_currency",
-                    f"the property's amounts are all in {account.base_currency}: convert the "
-                    f"row(s) {listed(other)}",
-                    currency=account.base_currency,
+                    "property_currency_abroad" if abroad else "property_currency",
+                    f"row(s) {listed(other)} have to be in {currency}: of this property, only "
+                    "running costs, income tax, its refund and the costs of buying can be in "
+                    "shekels, and only when the owner paid or received them directly"
+                    if abroad
+                    else f"the property's amounts are all in {currency}: convert the row(s) "
+                    f"{listed(other)}",
+                    currency=currency,
                     rows=listed(other),
                 )
             )
@@ -1355,11 +1369,14 @@ class ImportService(Matching):
 
     def _typed_replaced(self, account: Account, result: ParseResult) -> list[Note]:
         """That the file's costs of buying, or its payments of the price, will count instead of all
-        those typed in the property's form, unless a saved row of a file already does. (A row in
-        another currency is a conflict of its own.)"""
+        those typed in the property's form, unless a saved row of a file already does. Each is
+        converted at the rate of the day it counts on, as in the figures. (A row in a currency the
+        property can't have is a conflict of its own.)"""
         home = load_home(self.session, account)
         if home is None or not home.has_purchase:  # the typed ones count only with a purchase
             return []
+        start, currency = home.start, account.base_currency
+        market = Market(self.session, self.portfolio_id)
         batch = result.added is not None
         rest = (
             "If these aren't all of them, the missing ones have to be sent too"
@@ -1372,16 +1389,15 @@ class ImportService(Matching):
             none is replaced."""
             given = sum(
                 (
-                    r.amount_ccy
+                    market.convert(r.amount_ccy, r.currency, max(r.value_date, start), currency)
                     for r in result.transactions
-                    if r.property_item is item and r.currency == account.base_currency
+                    if r.property_item is item and fits_currency(r, currency)
                 ),
                 Decimal(0),
             )
             entered = sum((r.amount for r in typed), Decimal(0))
             if not given or not entered or stated_by_file(self.session, account.id, item):
                 return Decimal(0), Decimal(0), ""
-            currency = account.base_currency
             return (
                 given,
                 entered,
@@ -1392,9 +1408,20 @@ class ImportService(Matching):
             )
 
         out = []
-        given, entered, said = replaced(
-            PropertyItem.PURCHASE_COSTS, costs_of(self.session, account.id)
-        )
+        typed_costs = costs_of(self.session, account.id)
+        try:
+            given, entered, said = replaced(PropertyItem.PURCHASE_COSTS, typed_costs)
+        except MarketError:  # some are in shekels, and no rate is stored for their day
+            said = ""
+            if typed_costs and not stated_by_file(self.session, account.id):
+                out.append(
+                    Note(
+                        "property_costs_replaced_no_rate",
+                        "the costs of buying here will count instead of those entered with the "
+                        "property. What they come to isn't known yet, as an exchange rate is "
+                        f"missing. {rest}",
+                    )
+                )
         if said:
             out.append(
                 Note(

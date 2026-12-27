@@ -296,6 +296,7 @@ def _figures_out(account_id: int, f: Figures) -> PropertyFiguresOut:
         income_tax=f.income_tax,
         purchase_costs=f.purchase_costs, costs_in_rows=f.costs_in_rows, last_rent=f.last_rent,
         held=f.held, xirr=_return(f.xirr), xirr_ils=_return(f.xirr_ils),
+        missing_rate=f.missing_rate,
     )  # fmt: skip
 
 

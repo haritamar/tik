@@ -53,7 +53,9 @@ manager holds it for the owner until a withdrawal pays it out) or `owner` (paid 
 directly). `improvement` is money put into the property, which raises its value; `repair` is a
 running cost, which doesn't. `property_tax` is municipal or county tax on the property itself, a
 running cost; `income_tax` is tax on its rent, which counts as tax and not as a cost, and
-`income_tax_refund` is such tax given back.
+`income_tax_refund` is such tax given back. Amounts are in the property's currency; for one in
+dollars, what the owner paid directly for running costs, income tax or the purchase can be in
+shekels, as it was paid (#466).
 """
 
 from __future__ import annotations

@@ -638,9 +638,11 @@ export function PropertyForm({
           {from === "bought" &&
             (costsInFile ? (
               <Text fz={14} c={token("muted")}>
-                {t("realEstate.form.costsInFile", {
-                  amount: formatMoney(figures.purchase_costs, currency, language),
-                })}
+                {figures.purchase_costs === null
+                  ? t("realEstate.form.costsInFileNoRate")
+                  : t("realEstate.form.costsInFile", {
+                      amount: formatMoney(figures.purchase_costs, currency, language),
+                    })}
               </Text>
             ) : (
               <Stack gap={8} role="group" aria-label={t("realEstate.form.costsLabel")}>
