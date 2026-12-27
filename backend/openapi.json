@@ -19684,12 +19684,26 @@
             "description": "what it starts from, without a purchase"
           },
           "put_in": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Put In",
-            "description": "all the money put into it"
+            "description": "all the money put into it; null as a period's is"
           },
           "change": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Change",
             "description": "in value since its start, less the money put in"
           },
@@ -19717,9 +19731,16 @@
             "description": "as each period's, since its start; of the returns, only the XIRR is after it"
           },
           "purchase_costs": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Purchase Costs",
-            "description": "those counted; 0 when none are known"
+            "description": "those counted; 0 when none are known, null when one in shekels has no exchange rate"
           },
           "costs_in_rows": {
             "type": "boolean",
@@ -19764,6 +19785,11 @@
               }
             ],
             "description": "in shekels, for a property in another currency; null without the rates"
+          },
+          "missing_rate": {
+            "type": "boolean",
+            "title": "Missing Rate",
+            "description": "some amounts above are null, as something paid in shekels has no exchange rate for its day"
           }
         },
         "type": "object",
@@ -19785,7 +19811,8 @@
           "last_rent",
           "held",
           "xirr",
-          "xirr_ils"
+          "xirr_ils",
+          "missing_rate"
         ],
         "title": "PropertyFiguresOut"
       },
@@ -20425,12 +20452,26 @@
             "title": "Partial"
           },
           "put_in": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Put In",
-            "description": "money put into it: price, purchase costs, renovations"
+            "description": "money put into it: price, purchase costs, renovations; null when a cost of its in shekels has no exchange rate, as is all that uses it"
           },
           "change": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Change",
             "description": "the change in value, less the money put in (estimated)"
           },
@@ -20444,7 +20485,7 @@
               }
             ],
             "title": "Net Rent",
-            "description": "rent less running costs, without mortgage interest; null when lived in, as are the three returns that use it"
+            "description": "rent less running costs, without mortgage interest; null when lived in, or when a cost in shekels has no exchange rate, as are the three returns that use it"
           },
           "income": {
             "anyOf": [
@@ -20515,7 +20556,7 @@
               }
             ],
             "title": "Income Tax",
-            "description": "income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, or when lived in"
+            "description": "income tax on the rent paid in it, on the day it was paid, less what was refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; null without any, when lived in, or without the exchange rate of a payment in shekels"
           }
         },
         "type": "object",

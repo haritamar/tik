@@ -249,7 +249,7 @@ class AccountData:
 
     def held_by_manager(self, day: date) -> Decimal:
         """A property's: the cash a manager holds for the owner at the end of `day`, in its currency
-        (its rows are in no other: `ingest.staging`); negative when the manager is owed."""
+        (what moves it is in no other: `fits_currency`); negative when the manager is owed."""
         assert self.home is not None
         if self._held is None:
             self._held = []

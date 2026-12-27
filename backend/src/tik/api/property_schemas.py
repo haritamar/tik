@@ -445,11 +445,16 @@ class PropertyPeriodOut(Out):
     start: date
     end: date
     partial: bool
-    put_in: Money = Field(description="money put into it: price, purchase costs, renovations")
-    change: Money = Field(description="the change in value, less the money put in (estimated)")
+    put_in: Money | None = Field(
+        description="money put into it: price, purchase costs, renovations; null when a cost of "
+        "its in shekels has no exchange rate, as is all that uses it"
+    )
+    change: Money | None = Field(
+        description="the change in value, less the money put in (estimated)"
+    )
     net_rent: Money | None = Field(
-        description="rent less running costs, without mortgage interest; null when lived in, as "
-        "are the three returns that use it"
+        description="rent less running costs, without mortgage interest; null when lived in, or "
+        "when a cost in shekels has no exchange rate, as are the three returns that use it"
     )
     income: float | None
     capital: float | None = Field(description="estimated; null when no money was in it")
@@ -463,7 +468,7 @@ class PropertyPeriodOut(Out):
     income_tax: Money | None = Field(
         description="income tax on the rent paid in it, on the day it was paid, less what was "
         "refunded: below zero when more was refunded. Not in `net_rent` nor in the returns here; "
-        "null without any, or when lived in"
+        "null without any, when lived in, or without the exchange rate of a payment in shekels"
     )
 
 
@@ -505,13 +510,16 @@ class PropertyFiguresOut(Out):
     )
     periods: list[PropertyPeriodOut] = Field(description="by calendar year, the oldest first")
     first_value: Money | None = Field(description="what it starts from, without a purchase")
-    put_in: Money = Field(description="all the money put into it")
-    change: Money = Field(description="in value since its start, less the money put in")
+    put_in: Money | None = Field(description="all the money put into it; null as a period's is")
+    change: Money | None = Field(description="in value since its start, less the money put in")
     net_rent: Money | None
     income_tax: Money | None = Field(
         description="as each period's, since its start; of the returns, only the XIRR is after it"
     )
-    purchase_costs: Money = Field(description="those counted; 0 when none are known")
+    purchase_costs: Money | None = Field(
+        description="those counted; 0 when none are known, null when one in shekels has no "
+        "exchange rate"
+    )
     costs_in_rows: bool = Field(description="they come from a file's rows")
     last_rent: date | None
     held: Money = Field(
@@ -522,6 +530,10 @@ class PropertyFiguresOut(Out):
     )
     xirr_ils: ReturnOut | None = Field(
         description="in shekels, for a property in another currency; null without the rates"
+    )
+    missing_rate: bool = Field(
+        description="some amounts above are null, as something paid in shekels has no exchange "
+        "rate for its day"
     )
 
 

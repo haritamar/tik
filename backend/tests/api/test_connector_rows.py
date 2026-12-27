@@ -14,6 +14,7 @@ from sqlalchemy import func, select, update
 
 from tik.api.previews import PREVIEW_BY
 from tik.connector import rows as connector_rows
+from tik.connector.instructions import TEXTS
 from tik.db.base import Base
 from tik.db.enums import (
     AccountKind,
@@ -754,6 +755,28 @@ def test_what_a_propertys_rows_cant_be(ready: Assistant) -> None:
     unsure = bill | {"unclear": ["action", "through"], "through": "", "action": ""}
     data, _ = stage(a, home, unsure, covers=None)
     assert "row(s) 1 have a figure" in data["to_settle"][0]
+
+
+def test_the_owners_costs_of_a_property_in_dollars_can_be_in_shekels(ready: Assistant) -> None:
+    """As paid (#466); a manager's, and the rent, can't, and only those are named."""
+    a = ready
+    first = {"date": "2025-01-05", "amount": "900000", "kind": "purchase"}
+    home = int(
+        add_home(a.browser.client, name="Flat", country="US", first_value=first)["account_id"]
+    )
+    tax = of_home("income_tax", "700", "2025-03-02", through="owner")
+    refund = of_home("income_tax_refund", "30", "2025-04-02", through="owner")
+    data, text = stage(a, home, tax, refund, of_home("purchase_costs", "50", "2025-01-05"),
+                       covers=None)  # fmt: skip
+    assert data["to_settle"] == [], text
+    fee = of_home("management_fee", "80", "2025-03-05", through="manager")
+    rent = of_home("rent", "81", "2025-03-05", through="owner")
+    data, _ = stage(a, home, tax | {"amount": "9"}, fee, rent, covers=None, source="another")
+    [why] = data["to_settle"]
+    assert "row(s) 2, 3 have to be in USD" in why
+    told = TEXTS["property_rows"]
+    assert any("in shekels" in line and "purchase_costs" in line for line in told.send)
+    assert any("Never convert one yourself" in line for line in told.checks)
 
 
 def test_without_details_what_a_property_holds_and_cost_cant_be_guessed(a: Assistant) -> None:

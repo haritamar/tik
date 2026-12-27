@@ -397,6 +397,26 @@ def paid_by_mortgage(t: Transaction | ParsedTransaction) -> bool:
 FOR_PURCHASE = frozenset({PropertyItem.PURCHASE_COSTS, PropertyItem.PURCHASE_PAYMENT})
 
 
+# What the owner of a property in another currency can pay, or get back, in shekels (#466): its
+# running costs, the income tax on its rent and the costs of buying. Never what sets its value or
+# what is owed on its price, nor its rent.
+IN_SHEKELS = frozenset({
+    PropertyItem.MANAGEMENT_FEE, PropertyItem.REPAIR, PropertyItem.INSURANCE,
+    PropertyItem.PROPERTY_TAX, PropertyItem.ACCOUNTING, PropertyItem.OTHER_COST,
+    PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND, PropertyItem.PURCHASE_COSTS,
+})  # fmt: skip
+
+
+def fits_currency(t: ParsedTransaction, currency: str) -> bool:
+    """Whether a property whose amounts are in `currency` can have this row: one in that currency,
+    or in shekels when the owner paid or was paid directly (a manager's cash is in one currency).
+    The row keeps the shekels, and each figure converts them at the rate of their day."""
+    if t.currency == currency:
+        return True
+    direct = t.outside_cash or t.property_item is PropertyItem.PURCHASE_COSTS
+    return t.currency == "ILS" and direct and t.property_item in IN_SHEKELS
+
+
 # In a counted copy's `raw_json`: the day it was paid. No stored row has it.
 PAID_ON = "tik:paid_on"
 
