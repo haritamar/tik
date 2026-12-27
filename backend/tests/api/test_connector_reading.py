@@ -935,7 +935,10 @@ def test_what_is_said_of_income_tax_and_of_duplicates() -> None:
     for name in ("repair", "improvement", "property tax", "income tax or its refund",
                  "accounting", "deposit"):  # fmt: skip
         assert name in rare
-    assert "insurance" not in rare and "Rent, a manager's fee, insurance and other" in monthly
+    assert (
+        "insurance" not in rare
+        and "Rent, a manager's fee and payout, insurance and other" in monthly
+    )
 
 
 def test_nobody_is_told_to_collect_data_from_a_website_that_forbids_it(a: Assistant) -> None:

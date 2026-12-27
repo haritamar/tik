@@ -152,7 +152,8 @@ TEXTS: dict[About, Instructions] = {
             "Whether a row looks like a movement tik already has: the same direction, currency "
             "and amount, at most 10 days apart. The person says whether it is the same one.",
             "That a total the document states is what its rows come to.",
-            "A property's rent and costs have actions of their own: read property_rows for them.",
+            "A property's rent, its costs and the income tax on its rent have actions of their "
+            "own: read property_rows for them.",
         ],
         how="Send them with stage_rows. They wait on Data in tik, where the person sees each row "
         "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
@@ -310,8 +311,8 @@ TEXTS: dict[About, Instructions] = {
             "amount, at most 10 days apart, or 45 for what seldom comes every month (a repair, an "
             "improvement, property tax, income tax or its refund, accounting, a deposit, the costs "
             "and payments of buying), as a bill and a manager's statement can both have it. The "
-            "person says whether it is the same one. Rent, a manager's fee, insurance and other "
-            "costs keep the 10 days, so don't send a statement's rows twice.",
+            "person says whether it is the same one. Rent, a manager's fee and payout, insurance "
+            "and other costs keep the 10 days, so don't send a statement's rows twice.",
             "That a total the document states is what its rows come to. Money in, money out and "
             "cash are of what a manager holds, so for a bill send no total or its action's.",
             "That more doesn't leave a manager's cash than came in, and that the payments of the "
@@ -551,7 +552,8 @@ def get_instructions(
             "accounts: an account that no report makes. "
             "properties: a new property, or its address, size, use, mortgage and house-price "
             "index. "
-            "property_rows: a property's rent, costs and managers' statements. "
+            "property_rows: a property's rent, the income tax on it, costs and managers' "
+            "statements. "
             "property_values: what a property was worth on a day, or a saved value that is wrong. "
             "comparable_sales: what "
             "similar homes near it sold for. mortgage: a bank's yearly statement or monthly "
