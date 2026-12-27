@@ -7,6 +7,7 @@ import { ApiFailure } from "../../api/client";
 import { formatDate } from "../../lib/format";
 import { token } from "../../theme/theme";
 import { ActionButton, errorCode, Note } from "../dataPage/ui";
+import { sameBuilding } from "./landParcel";
 import { ChangeError } from "./PropertyForm";
 import type { SalesFile } from "./realEstateApi";
 
@@ -86,18 +87,23 @@ export function SalesFileButton({
 export function SalesFileNotes({
   file,
   propertyId,
+  landParcel,
   agreed,
   onAgree,
   onRemove,
 }: {
   file: SalesFile;
   propertyId: number;
+  /** The property's block, parcel and sub-parcel. */
+  landParcel: string | null;
   agreed: ReadonlySet<FileQuestion>;
   onAgree: (question: FileQuestion, yes: boolean) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const of = file.properties.find((p) => p.account_id === propertyId);
+  const near = file.sales.filter((s) => sameBuilding(s.land_parcel, landParcel)).length;
+  const unread = file.sales.filter((s) => s.land_parcel == null).length;
   const said = [
     t("realEstate.sales.file.sales", { count: file.sales.length, rows: file.rows }),
     file.joined > 0 && t("realEstate.sales.file.joined", { count: file.joined }),
@@ -106,6 +112,12 @@ export function SalesFileNotes({
     of?.other_street &&
       t("realEstate.sales.file.street", { street: file.street, own: of.street ?? "" }),
     of?.same_city === null && t("realEstate.sales.file.noCity"),
+    landParcel === null
+      ? t("realEstate.sales.file.noParcel")
+      : near > 0
+        ? t("realEstate.sales.file.building", { count: near })
+        : unread < file.sales.length && t("realEstate.sales.file.noneInBuilding"),
+    landParcel !== null && unread > 0 && t("realEstate.sales.file.parcelUnread", { count: unread }),
   ].filter((text) => typeof text === "string");
   const worded = {
     city: () =>

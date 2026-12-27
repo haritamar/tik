@@ -407,7 +407,9 @@ def cmd_property(args: argparse.Namespace) -> int:
         Value,
         add_property,
         check_index,
+        check_parcel,
         index_of,
+        set_details,
         set_value,
         values_of,
     )
@@ -424,6 +426,17 @@ def cmd_property(args: argparse.Namespace) -> int:
                 return 1
             today = local_today()
 
+            def the_property() -> Property | None:
+                found = session.scalar(
+                    select(Property)
+                    .join(Account, Account.id == Property.account_id)
+                    .where(Account.portfolio_id == portfolio.id,
+                           cast(Property.account_id, String) == args.target)
+                )  # fmt: skip
+                if found is None:
+                    print(f"no property {args.target} for {args.portfolio}")
+                return found
+
             def show(details: Property) -> None:
                 account = session.get_one(Account, details.account_id)
                 rows = session.scalars(
@@ -433,8 +446,9 @@ def cmd_property(args: argparse.Namespace) -> int:
                 found = None if home is None else PropertyEstimate.of(account.id, home, today)
                 place = ", ".join(p for p in (details.city, details.country) if p)
                 used = "lived in" if details.occupancy is Occupancy.LIVED_IN else "rented"
+                land = f", parcel {details.land_parcel}" if details.land_parcel else ""
                 print(f"[{account.id}] {account.display_name}: {place}, {used}, "
-                      f"index {details.index_series or 'none'}")  # fmt: skip
+                      f"index {details.index_series or 'none'}{land}")  # fmt: skip
                 for v in values_of(session, account.id):
                     day = f"{v.date:%m/%Y}" if v.month_only else f"{v.date:%d/%m/%Y}"
                     print(f"  {day}  {v.amount:,.2f} {account.base_currency}  {KIND_SAID[v.kind]}")
@@ -452,6 +466,24 @@ def cmd_property(args: argparse.Namespace) -> int:
                     .order_by(Property.account_id)
                 ).all():
                     show(details)
+                return 0
+            if args.action == "parcel":
+                if not args.target or args.parcel is None:
+                    print("give the property's id (see the list) and --parcel, such as 10001-20-3")
+                    return 1
+                of = the_property()
+                if of is None:
+                    return 1
+                try:
+                    parcel = (
+                        None if args.parcel == "none" else check_parcel(of.country, args.parcel)
+                    )
+                except PropertyError as e:
+                    print(e)
+                    return 1
+                set_details(session, of, {"land_parcel": parcel})
+                session.commit()
+                show(of)
                 return 0
             if not args.target or args.date is None or args.amount is None:
                 what = "a name" if args.action == "add" else "the property's id (see the list)"
@@ -484,17 +516,13 @@ def cmd_property(args: argparse.Namespace) -> int:
                         occupancy=Occupancy(args.use), first=value, today=today, city=args.city,
                         index_series=series,
                     )  # fmt: skip
+                    if args.parcel not in (None, "none"):
+                        details.land_parcel = check_parcel(args.country, args.parcel)
                 else:
-                    found = session.scalar(
-                        select(Property)
-                        .join(Account, Account.id == Property.account_id)
-                        .where(Account.portfolio_id == portfolio.id,
-                               cast(Property.account_id, String) == args.target)
-                    )  # fmt: skip
-                    if found is None:
-                        print(f"no property {args.target} for {args.portfolio}")
+                    given = the_property()
+                    if given is None:
                         return 1
-                    details = found
+                    details = given
                     set_value(session, details, value, today)
             except (PropertyError, ValueTooLong) as e:
                 print(e)
@@ -1765,11 +1793,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_accounts.set_defaults(func=cmd_accounts)
 
     p_property = sub.add_parser(
-        "property", help="list properties, add one, or enter what one was worth on a day"
+        "property",
+        help="list properties, add one, enter what one was worth on a day, or its block and parcel",
     )
-    p_property.add_argument("action", nargs="?", choices=["list", "add", "value"], default="list")
+    p_property.add_argument("action", nargs="?", choices=["list", "add", "value", "parcel"],
+                            default="list")  # fmt: skip
     p_property.add_argument("target", nargs="?",
-                            help="add: its name; value: its id (see the list)")  # fmt: skip
+                            help="add: its name; value, parcel: its id (see the list)")  # fmt: skip
     p_property.add_argument("--portfolio", required=True, help="portfolio name")
     p_property.add_argument("--date", help="DD/MM/YYYY: the day of the purchase or the value")
     p_property.add_argument("--month-only", action="store_true",
@@ -1783,6 +1813,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_property.add_argument("--use", choices=["rented", "lived_in"], help="add: how it is used")
     p_property.add_argument("--index", help="add: the index that carries its value, such as "
                             "cbs:60400 or fhfa:19100, or none (default: the city's)")  # fmt: skip
+    p_property.add_argument("--parcel", help="add, parcel: in Israel, its block, parcel and "
+                            "sub-parcel (gush, helka, tat helka), such as 10001-20-3, from the "
+                            "purchase contract or a land-registry extract; the sub-parcel may be "
+                            "left out; none: remove them")  # fmt: skip
     p_property.set_defaults(func=cmd_property)
 
     p_members = sub.add_parser(

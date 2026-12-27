@@ -46,6 +46,18 @@ def test_the_median_price_per_sqm_times_the_homes_own_area() -> None:
     assert c.checks == ()
 
 
+def test_a_sale_of_the_same_home_is_asked_about_and_changes_no_figure() -> None:
+    near = [replace(s, land_parcel=p) for s, p in zip(
+        THREE, ("10001-20-3", "10001-20-4", "10001-20"), strict=True)]  # fmt: skip
+    plain = found(*near)
+    assert plain.checks == ()
+    c = compare(home(), D(70), near, TODAY, TODAY, "10001-20-3")
+    assert asked(c) == [(SaleCheck.OWN_HOME, 0, None)] and c.checks[0].asks
+    assert replace(c, checks=()) == plain
+    # A property with no sub-parcel: any home on the parcel, so nothing is asked.
+    assert compare(home(), D(70), near, TODAY, TODAY, "10001-20").checks == ()
+
+
 def test_four_sales_have_their_median_between_the_middle_two() -> None:
     c = found(*THREE, Sale(NOW, D(100), D(2_600_000)))  # 26,000
     assert (c.low, c.amount, c.high) == (D(21_500 * 70), D(23_000 * 70), D(24_500 * 70))

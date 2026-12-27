@@ -6099,6 +6099,7 @@ describe("suggested answers", () => {
     has_mortgage: null,
     house_price_index: null,
     nadlan_url: null,
+    land_parcel: null,
     alike: [],
   };
   const home = (id: number, over: Partial<typeof HOME> = {}) =>
@@ -6464,7 +6465,12 @@ describe("suggested answers", () => {
   it("shows the house-price index and the link that a new property would have", async () => {
     state.proposals = [
       home(5, { country: "US", currency: "USD", house_price_index: "Springfield, MO" }),
-      home(6, { city: "Nowhere", house_price_index: "national", nadlan_url: PAGE }),
+      home(6, {
+        city: "Nowhere",
+        house_price_index: "national",
+        nadlan_url: PAGE,
+        land_parcel: "10001-20",
+      }),
     ];
     renderPage();
     const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
@@ -6472,6 +6478,7 @@ describe("suggested answers", () => {
       `${p.home.fields.index_series} Springfield, MO`,
       `${p.home.fields.index_series} ${p.home.indices.national}`,
       `${p.home.fields.nadlan_page} ${PAGE}`,
+      `${p.home.fields.land_parcel} 10001-20`,
       p.effects.new_property_index,
     ])
       expect(text).toContain(words);
@@ -6501,7 +6508,10 @@ describe("suggested answers", () => {
         { field: "city", now: "Haifa", proposed: "Nowhere" },
         { field: "index_series", now: "district", proposed: "national" },
       ]),
-      details(7, "IL", null, [{ field: "nadlan_page", now: null, proposed: PAGE }]),
+      details(7, "IL", null, [
+        { field: "nadlan_page", now: null, proposed: PAGE },
+        { field: "land_parcel", now: null, proposed: "10001-20-3" },
+      ]),
     ];
     renderPage();
     const text = (await panel()).textContent.replace(/[\u2066-\u2069]/g, "");
@@ -6510,6 +6520,7 @@ describe("suggested answers", () => {
       `Springfield, MO (now: ${none.index_series})`,
       `${indices.national} (now: ${indices.district})`,
       `${PAGE} (now: ${none.nadlan_page})`,
+      `${p.home.fields.land_parcel} 10001-20-3 (now: ${p.home.unknown})`,
       p.effects.details_index.replace("{{index}}", "Springfield, MO"),
       p.effects.details_index.replace("{{index}}", indices.national),
     ])

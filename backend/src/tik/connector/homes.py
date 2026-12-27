@@ -31,6 +31,7 @@ from tik.properties import (
     alike,
     check_area,
     check_index,
+    check_parcel,
     checked_value,
     index_of,
     nadlan_page,
@@ -73,6 +74,16 @@ SalesLink = Annotated[
         description="only in Israel, and only as the person gave it: the link to the page of its "
         "address, street or neighbourhood on nadlan.gov.il, which they opened and copied. Never "
         "open, read or search that site, and never make up a link",
+    ),
+]  # fmt: skip
+LandParcel = Annotated[
+    str,
+    Field(
+        min_length=1, max_length=32,
+        description="only in Israel, as the purchase contract or a land-registry extract states "
+        "it: the block, the parcel and the sub-parcel (gush, helka, tat helka) with dashes "
+        "between, such as 10001-20-3; without the sub-parcel when none is stated. Never look it up "
+        "from the address",
     ),
 ]  # fmt: skip
 Use = Literal["rented", "lived_in"]
@@ -155,6 +166,10 @@ def _page(country: str, link: str | None) -> str | None:
     if country != "IL":
         raise _refused("a link to nadlan.gov.il is only for a property in Israel")
     return _checked(lambda: nadlan_page(country, link))
+
+
+def _parcel(country: str, text: str | None) -> str | None:
+    return None if text is None else _checked(lambda: check_parcel(country, one_line(text)))
 
 
 def _line(text: str | None, what: str) -> str | None:
@@ -247,6 +262,7 @@ def propose_property(
     ] = None,
     house_price_index: HousePriceIndex | None = None,
     sales_link: SalesLink | None = None,
+    land_parcel: LandParcel | None = None,
 ) -> Annotated[CallToolResult, ProposedHome]:
     who = caller()
     if currency != CURRENCIES[country]:
@@ -266,7 +282,7 @@ def propose_property(
         first=_checked(lambda: checked_value(country, given, local_today())),
         city=town, street=_line(street, "street"),
         area_sqm=_area(area_sqm), has_mortgage=has_mortgage, index_series=index,
-        nadlan_page=_page(country, sales_link),
+        nadlan_page=_page(country, sales_link), land_parcel=_parcel(country, land_parcel),
     )  # fmt: skip
     flat = (index or _checked(lambda: index_of(country, town))) is None
 
@@ -301,6 +317,7 @@ FIELDS = {
     "has_mortgage": "whether it has a mortgage",
     "index_series": "its house-price index",
     "nadlan_page": "the link to the sales at or near its address",
+    "land_parcel": "its block and parcel",
 }
 
 
@@ -337,6 +354,7 @@ def propose_property_details(
     ] = None,
     house_price_index: HousePriceIndex | None = None,
     sales_link: SalesLink | None = None,
+    land_parcel: LandParcel | None = None,
 ) -> Annotated[CallToolResult, ProposedHome]:
     who = caller()
     given: dict[str, Any] = {
@@ -345,7 +363,7 @@ def propose_property_details(
         "area_sqm": _area(area_sqm), "has_mortgage": has_mortgage,
     }  # fmt: skip
     wanted = {field: value for field, value in given.items() if value is not None}
-    if not wanted and house_price_index is None and sales_link is None:
+    if not wanted and house_price_index is None and sales_link is None and land_parcel is None:
         raise _refused("say at least one detail to change")
 
     def make(session: Session, names: Names) -> tuple[Ready, AccountRef, list[AccountRef]]:
@@ -357,6 +375,7 @@ def propose_property_details(
         asked = {
             "index_series": _index(country, town, house_price_index),
             "nadlan_page": _page(country, sales_link),
+            "land_parcel": _parcel(country, land_parcel),
         }
         every = wanted | {field: value for field, value in asked.items() if value is not None}
         if "city" in wanted and "index_series" not in every:

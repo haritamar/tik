@@ -8,6 +8,7 @@ import { formatDate, formatMoney, formatMonth } from "../../lib/format";
 import { Isolated } from "../../lib/Isolated";
 import { token } from "../../theme/theme";
 import { ActionButton, type jumpTarget, Note } from "../dataPage/ui";
+import { nearestFirst, sameBuilding } from "./landParcel";
 import { NadlanLink } from "./NadlanLink";
 import { ChangeError } from "./PropertyForm";
 import {
@@ -27,12 +28,13 @@ import { type FileQuestion, questionsOf, SalesFileButton, SalesFileNotes } from 
 const FIELDS = ["date", "sqm", "price", "rooms", "floor", "share"] as const;
 type Field = (typeof FIELDS)[number];
 /** A sale as typed. The rest is only carried along, of a sale read from a file: its note, the parts
- * it was joined from and the Tax Authority's value. */
+ * it was joined from, the Tax Authority's value and where it is in the land registry. */
 type Row = Record<Field, string> & {
   key: number;
   note: string | null;
   parts: Sale["parts"];
   sale_value: string | null;
+  land_parcel: string | null;
   /** The file it was read from, by its id here. */
   from: number | null;
 };
@@ -64,6 +66,7 @@ function rowOf(key: number, sale?: Sale, from: number | null = null): Row {
     note: sale?.note ?? null,
     parts: sale?.parts ?? [],
     sale_value: sale?.sale_value ?? null,
+    land_parcel: sale?.land_parcel ?? null,
     from,
   };
 }
@@ -89,6 +92,7 @@ function saleOf(row: Row): SalesIn["sales"][number] {
     note: row.note,
     parts: row.parts,
     sale_value: row.sale_value,
+    land_parcel: row.land_parcel,
   };
 }
 
@@ -240,7 +244,8 @@ export function SalesDialog({
   const save = useSaveSales(property.account_id);
   const read = useReadSalesFile(property.account_id);
   const [form, setForm] = useState<Form>(() => {
-    const sales = value?.sales ?? file?.sales ?? [undefined, undefined, undefined];
+    const sales = value?.sales ??
+      (file && nearestFirst(file.sales, property.land_parcel)) ?? [undefined, undefined, undefined];
     return {
       rows: sales.map((s, i) => rowOf(i, s, file ? 0 : null)),
       files: file ? [{ id: 0, file, agreed: new Set() }] : [],
@@ -280,8 +285,8 @@ export function SalesDialog({
     forget();
   }
 
-  /** A file's sales, after those already entered. One with too many changes nothing, so the
-   * estimate and its answers stay. */
+  /** A file's sales, after those already entered, those in the property's building first. One
+   * with too many changes nothing, so the estimate and its answers stay. */
   function add(added: SalesFile) {
     const now = latest.current;
     const entered = now.rows.filter((r) => !isBlank(r));
@@ -291,7 +296,10 @@ export function SalesDialog({
     }
     const id = now.nextKey;
     setForm({
-      rows: [...entered, ...added.sales.map((s, i) => rowOf(id + i, s, id))],
+      rows: [
+        ...entered,
+        ...nearestFirst(added.sales, property.land_parcel).map((s, i) => rowOf(id + i, s, id)),
+      ],
       files: [...now.files, { id, file: added, agreed: new Set() }],
       nextKey: id + added.sales.length,
       tooMany: false,
@@ -356,6 +364,7 @@ export function SalesDialog({
             key={f.id}
             file={f.file}
             propertyId={property.account_id}
+            landParcel={property.land_parcel}
             agreed={f.agreed}
             onRemove={() => {
               change(rows.filter((row) => row.from !== f.id));
@@ -397,6 +406,8 @@ export function SalesDialog({
                 >
                   <legend style={{ fontSize: 14, fontWeight: 600 }}>
                     {t("realEstate.sales.sale", { n: i + 1 })}
+                    {sameBuilding(row.land_parcel, property.land_parcel) &&
+                      ` · ${t("realEstate.sales.sameBuilding")}`}
                   </legend>
                   <Group gap={12} align="flex-start">
                     {FIELDS.map((field) => (

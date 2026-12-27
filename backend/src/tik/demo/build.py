@@ -51,7 +51,7 @@ from tik.demo import standins
 from tik.demo.catalog import BOND, FUND, HOLDINGS, INVENTED, Holding
 from tik.demo.delete import delete_portfolio, note_raw_file
 from tik.demo.generate import generate
-from tik.demo.homes import BORROWED, FLAT, HOME, bills, flat_since, home_since
+from tik.demo.homes import BORROWED, FLAT, FLAT_PARCEL, HOME, bills, flat_since, home_since
 from tik.demo.ledger import Demo, DemoFile, add_months, first_month
 from tik.importers.base import ReportFile
 from tik.ingest.claims import others_hold
@@ -421,6 +421,7 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
         index_series=index_of("IL", "Be'er Sheva"),
         first=Value(flat_since(today), Decimal(890_000), PropertyValueKind.PURCHASE),
     )  # fmt: skip
+    flat.land_parcel = FLAT_PARCEL
     # The costs of buying it, paid on three days: the lawyer with the contract, the agent a week
     # later, and the purchase tax when it was due.
     signed = flat_since(today)
@@ -431,10 +432,11 @@ def _add_homes(session: Session, portfolio: Portfolio, today: date) -> None:
     ], today)  # fmt: skip
     checked = add_months(today, -2)
     sales = [
-        Sale(add_months(checked, -months), Decimal(area), Decimal(price), rooms=Decimal(rooms))
-        for months, area, price, rooms in [
-            (2, 60, 876_000, 3), (4, 66, 957_000, 3), (5, 71, 1_058_000, 4),
-            (8, 58, 818_000, 3),
+        Sale(add_months(checked, -months), Decimal(area), Decimal(price), rooms=Decimal(rooms),
+             land_parcel=parcel)
+        for months, area, price, rooms, parcel in [
+            (2, 60, 876_000, 3, "990001-12-9"), (4, 66, 957_000, 3, "990001-30-2"),
+            (5, 71, 1_058_000, 4, "990001-31-7"), (8, 58, 818_000, 3, "990002-4-1"),
         ]
     ]  # fmt: skip
     worth = compare_sales(session, flat, sales, checked, today).amount

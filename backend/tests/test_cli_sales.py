@@ -104,6 +104,38 @@ def test_the_property_in_the_files_city_is_suggested_and_every_check_asked(
         assert line in said, line
 
 
+def test_sales_in_the_building_are_listed_first_and_the_home_itself_asked_about(
+    tmp_path: Path, add: Callable[..., int], capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = str(add("Home", city="Be'er Sheva"))
+    data = ms.tax_deals_xls(ms.BUILDING_DEALS)
+    said = use(tmp_path, "y", "n", data=data)[1]
+    assert "give the property its block and parcel" in said
+
+    def parcel(*argv: str) -> tuple[int, str]:
+        code = main(["property", "--portfolio", "Dana", *argv])
+        return code, capsys.readouterr().out
+
+    assert "--parcel, such as" in parcel("parcel", home)[1]
+    assert parcel("parcel", "99", "--parcel", "1-2") == (1, "no property 99 for Dana\n")
+    assert parcel("parcel", home, "--parcel", "990001")[0] == 1
+    code, out = parcel("parcel", home, "--parcel", "990001/0012/005")
+    assert code == 0 and "parcel 990001-12-5" in out
+    done, said = use(tmp_path, "y", "y", "y", data=data)
+    assert done == 1 and "2 in the same building, listed first" in said
+    assert "sale 2 (14/03/2024, 64 m2) has the property's own block, parcel and sub-parcel" in said
+    odd = [[r[0].split("-")[0], *r[1:]] for r in ms.BUILDING_DEALS]
+    said = use(tmp_path, "y", "n", data=ms.tax_deals_xls(odd))[1]
+    assert "0 in the same building\n" in said and "parcel of 4 can't be read" in said
+    code, out = parcel("parcel", home, "--parcel", "none")
+    assert code == 0 and "parcel" not in out
+    add_one = ["--date", "01/01/2023", "--amount", "900000", "--use", "rented", "--city", "Haifa"]
+    code, out = parcel("add", "New", "--country", "IL", "--parcel", "10001-20", *add_one)
+    assert code == 0 and "parcel 10001-20" in out
+    code, out = parcel("add", "Bad", "--country", "IL", "--parcel", "x", *add_one)
+    assert code == 1 and "Bad" not in parcel("list")[1]
+
+
 def test_a_no_saves_nothing(tmp_path: Path, add: Callable[..., int]) -> None:
     add("Home")
     assert "not approved; correct the sales" in use(tmp_path, "y", "")[1]

@@ -87,6 +87,7 @@ from tik.importers.base import ReportFile
 from tik.ingest.raw_store import LocalRawStore, raw_store
 from tik.ingest.rebuild import preflight
 from tik.ingest.staging import ImportService
+from tik.land_parcel import same_building
 from tik.marketdata import funder
 from tik.marketdata.price_files import (
     FILE_SOURCES,
@@ -1848,3 +1849,6 @@ def test_the_demos_mortgage_asks_for_one_notice(
     sold = flat["values"][-1]
     assert sold["kind"] == flat["estimate"]["checked_kind"] == "comparable_sales"
     assert len(sold["sales"]) == 4 and float(sold["low"]) < float(sold["amount"])
+    # One of them in its own building.
+    assert [same_building(s["land_parcel"], flat["land_parcel"]) for s in sold["sales"]] == [
+        True, False, False, False]  # fmt: skip

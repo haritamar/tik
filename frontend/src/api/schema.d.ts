@@ -2334,7 +2334,7 @@ export interface paths {
      * Create Property
      * @description Add a property, starting at its purchase or at a value known on a day. Errors (422):
      *     unknown_city (an Israeli town tik doesn't know, when no `index_series` is given),
-     *     unknown_index, bad_amount, bad_area, bad_costs, bad_link, costs_without_purchase,
+     *     unknown_index, bad_amount, bad_area, bad_costs, bad_link, bad_parcel, costs_without_purchase,
      *     bad_payment, payments_without_purchase, payments_above_price,
      *     future_date, too_early, before_purchase (the current value).
      */
@@ -2434,7 +2434,7 @@ export interface paths {
      *     `index_series` is given too. A purchase before the known value the property started from
      *     leaves that value in place; a start that is no purchase drops the purchase costs. Errors:
      *     unknown_city, unknown_index, bad_area, bad_costs, bad_link (not an address's page on
-     *     nadlan.gov.il, or not in Israel), costs_without_purchase, bad_payment,
+     *     nadlan.gov.il, or not in Israel), bad_parcel (likewise), costs_without_purchase, bad_payment,
      *     payments_without_purchase, payments_above_price (also when the price
      *     is lowered below them), typed_payments_above_price (the price is lowered below those typed
      *     while a file's count instead: send them corrected too), occupancy_required, and a value's
@@ -4893,10 +4893,11 @@ export interface components {
         | "area_sqm"
         | "has_mortgage"
         | "index_series"
-        | "nadlan_page";
+        | "nadlan_page"
+        | "land_parcel";
       /**
        * Now
-       * @description null: not known. A yes or no is true or false. index_series: an American metropolitan area's name, `national`, or `district` for that of an Israeli town's district. nadlan_page: its link
+       * @description null: not known. A yes or no is true or false. index_series: an American metropolitan area's name, `national`, or `district` for that of an Israeli town's district. nadlan_page: its link. land_parcel: its block, parcel and sub-parcel
        */
       now: string | null;
       /** Proposed */
@@ -6429,6 +6430,11 @@ export interface components {
        */
       nadlan_url: string | null;
       /**
+       * Land Parcel
+       * @description its block, parcel and sub-parcel, such as 10001-20-3; null: not said
+       */
+      land_parcel: string | null;
+      /**
        * Alike
        * @description the portfolio's properties with its name or address: ask whether it is another
        */
@@ -7377,6 +7383,8 @@ export interface components {
        * @description a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel
        */
       nadlan_link?: string | null;
+      /** Land Parcel */
+      land_parcel?: string | null;
       /**
        * Costs
        * @description the costs of buying it (purchase tax, lawyer, agent...), each a payment: only with a purchase
@@ -7494,6 +7502,11 @@ export interface components {
        * @description the page of deals of its address, street or neighbourhood on nadlan.gov.il
        */
       nadlan_url: string | null;
+      /**
+       * Land Parcel
+       * @description its block, parcel and sub-parcel, such as 10001-20-3; null: not said
+       */
+      land_parcel: string | null;
       location: components["schemas"]["PropertyLocationOut"];
       /**
        * Values
@@ -7542,6 +7555,8 @@ export interface components {
        * @description a link to the page of its address, street or neighbourhood on nadlan.gov.il, of which only the kind and the number are kept; only in Israel
        */
       nadlan_link?: string | null;
+      /** Land Parcel */
+      land_parcel?: string | null;
     };
     /**
      * PropertyPeriodOut
@@ -8347,6 +8362,7 @@ export interface components {
      */
     SaleCheck:
       | "future"
+      | "own_home"
       | "per_sqm"
       | "same_sale"
       | "same_home"
@@ -8428,6 +8444,11 @@ export interface components {
        * @description of a sale read from a file: what the Tax Authority put the share at
        */
       sale_value?: string | null;
+      /**
+       * Land Parcel
+       * @description of a sale read from a file: its block, parcel and sub-parcel, as the file's answer gives them
+       */
+      land_parcel?: string | null;
     };
     /** SaleOut */
     SaleOut: {
@@ -8455,6 +8476,11 @@ export interface components {
       parts: components["schemas"]["SalePartOut"][];
       /** Sale Value */
       sale_value?: string | null;
+      /**
+       * Land Parcel
+       * @description its block, parcel and sub-parcel (`10001-20-3`, or `10001-20` with no sub-parcel); null: not said, or not readable. The same first two numbers as the property's: the same building
+       */
+      land_parcel?: string | null;
     };
     /** SalePartIn */
     SalePartIn: {

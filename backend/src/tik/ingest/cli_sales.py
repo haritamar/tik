@@ -18,7 +18,8 @@ from tik.db.models import Property
 from tik.db.session import open_database
 from tik.importers.tax_sales import SalesFileError, looks_like_sales
 from tik.ingest.queue import mark_previews_due
-from tik.ingest.sales_file import Match, SalesRead, matches, read_sales
+from tik.ingest.sales_file import Match, SalesRead, matches, nearest_first, read_sales
+from tik.land_parcel import same_building
 from tik.properties import PropertyError, compare_sales, save_sales
 from tik.reconcile.freshness import local_today
 
@@ -27,6 +28,8 @@ Out = Callable[[str], None]
 
 QUESTIONS = {
     SaleCheck.FUTURE: "is dated after today",
+    SaleCheck.OWN_HOME: "has the property's own block, parcel and sub-parcel: it may be "
+    "your own purchase",
     SaleCheck.PER_SQM: "has a price that looks like a price per m2",
     SaleCheck.SAME_SALE: "looks the same as sale {other}",
     SaleCheck.SAME_HOME: "looks like another part of the home in sale {other}",
@@ -103,8 +106,19 @@ def _about(read: SalesRead, out: Out) -> None:
         out(f"the sales are of: {kinds}; check that they are like the property")
 
 
-def _asked(read: SalesRead, of: Match, found: Comparison, ask: Ask, out: Out,
-           assume_yes: bool) -> list[str]:  # fmt: skip
+def _about_building(sales: Sequence[Sale], land_parcel: str | None, out: Out) -> None:
+    if land_parcel is None:
+        out("give the property its block and parcel (tik property parcel) to see which sales are "
+            "in the same building")  # fmt: skip
+        return
+    there = sum(same_building(s.land_parcel, land_parcel) for s in sales)
+    out(f"{there} in the same building" + (", listed first" if there else ""))
+    if unread := sum(s.land_parcel is None for s in sales):
+        out(f"the block and parcel of {unread} can't be read, so tik can't tell whether they are")
+
+
+def _asked(read: SalesRead, sales: Sequence[Sale], of: Match, found: Comparison, ask: Ask,
+           out: Out, assume_yes: bool) -> list[str]:  # fmt: skip
     """Every check, said or asked; returns the keys of the sales' ones. A no stops the file: the
     form in the app is where a sale is corrected or left out."""
 
@@ -124,7 +138,7 @@ def _asked(read: SalesRead, of: Match, found: Comparison, ask: Ask, out: Out,
         rows = "; ".join(f"{a.parcel} on {a.day:%d/%m/%Y}" for a in read.apart)
         agree(f"rows of one parcel and day don't make one home, so each is a sale ({rows})")
     for check in found.checks:
-        text = _said(check, read.sales[check.sale])
+        text = _said(check, sales[check.sale])
         if check.asks:
             agree(text)
         else:
@@ -138,15 +152,17 @@ def _one(session: Session, portfolio_id: int, data: bytes, chosen: int | None, a
     _about(read, out)
     of = _property(*matches(session, portfolio_id, read), chosen, ask, assume_yes)
     details, today = session.get_one(Property, of.account_id), local_today()
-    found = compare_sales(session, details, read.sales, today, today)
-    agreed = _asked(read, of, found, ask, out, assume_yes)
+    sales = nearest_first(read.sales, details.land_parcel)
+    _about_building(sales, details.land_parcel, out)
+    found = compare_sales(session, details, sales, today, today)
+    agreed = _asked(read, sales, of, found, ask, out, assume_yes)
     if found.amount is None:
         raise _Skip("an estimate needs at least three sales")
     out(f"{of.name} by these sales: {found.amount:,.0f} ILS, between {found.low:,.0f} and "
         f"{found.high:,.0f}")  # fmt: skip
     if not (assume_yes or _yes(ask("Save it as today's value? [y/N] "))):
         raise _Skip("not approved")
-    save_sales(session, details, read.sales, today, amount=found.amount, agreed=agreed)
+    save_sales(session, details, sales, today, amount=found.amount, agreed=agreed)
     mark_previews_due(session, portfolio_id, accounts=[of.account_id])
     session.commit()
     out("saved")

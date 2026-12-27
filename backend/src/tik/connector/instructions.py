@@ -206,6 +206,9 @@ TEXTS: dict[About, Instructions] = {
             "house-price index carries the value, which otherwise stays flat. Give the city and "
             "the state, such as `Austin, TX`, and tik answers with the names it lists. In Israel "
             "send `national` there, only for a town that tik says it doesn't know.",
+            "In Israel, where the purchase contract or a land-registry extract states them, also "
+            "the block, the parcel and the sub-parcel, as `land_parcel`: tik then knows which "
+            "sales are in the same building.",
             "What a document says of a property that is in tik, with propose_property_details: "
             "only the details that differ, all of them in one call.",
             "Why, in the person's language, and which document says it, in `source`.",

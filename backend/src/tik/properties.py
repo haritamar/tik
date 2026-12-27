@@ -47,6 +47,7 @@ from tik.db.models import (
 from tik.importers.added_values import BATCH_VERSIONS
 from tik.ingest.queue import mark_previews_due, release_raw
 from tik.ingest.raw_store import raw_store
+from tik.land_parcel import read_parcel
 from tik.marketdata.geocode import ask
 from tik.marketdata.house_places import is_published, same_town, series_of_town
 from tik.reconcile.typed_rows import (
@@ -125,6 +126,18 @@ def nadlan_url(page: str | None) -> str | None:
         return None
     view, _, number = page.partition(":")
     return f"https://{NADLAN}/?view={view}&id={number}&page=deals"
+
+
+def check_parcel(country: str, text: str) -> str:
+    """A property's block, parcel and sub-parcel, as stored."""
+    found = read_parcel(text) if country == "IL" else None
+    if found is None:
+        raise PropertyError(
+            "bad_parcel",
+            "a block, a parcel and a sub-parcel are whole numbers above zero, such as 10001-20-3 "
+            "(the sub-parcel may be left out), and only of a property in Israel",
+        )
+    return found
 
 
 def index_of(country: str, city: str | None) -> str | None:
@@ -346,16 +359,16 @@ def after_added(session: Session, details: Property) -> None:
 
 
 # What `set_details` changes, by the names the form gives them. It takes `nadlan_page` too, which
-# the form gives as a link.
+# the form gives as a link, and `land_parcel`, as `check_parcel` gives it.
 DETAILS = frozenset(
     {"name", "occupancy", "city", "street", "area_sqm", "has_mortgage", "index_series"}
 )
 
 
 def set_details(session: Session, details: Property, changes: Mapping[str, Any]) -> None:
-    """Change those of a property's `DETAILS`, and its `nadlan_page`, that are given; None clears
-    one that may be empty (a name of None stays as it is). A new city moves an Israeli
-    property to that city's index, unless `index_series` is given too. Its address is
+    """Change those of a property's `DETAILS`, its `nadlan_page` and its `land_parcel` that are
+    given; None clears one that may be empty (a name of None stays as it is). A new city moves an
+    Israeli property to that city's index, unless `index_series` is given too. Its address is
     looked up again when it changed."""
     account = session.get_one(Account, details.account_id)
     if "occupancy" in changes and changes["occupancy"] is None:
@@ -370,7 +383,7 @@ def set_details(session: Session, details: Property, changes: Mapping[str, Any])
     if changes.keys() & {"area_sqm", "index_series", "city"}:  # what waiting sales go by
         mark_previews_due(session, account.portfolio_id, accounts=[account.id])
     address = (details.street, details.city)
-    for field in ("occupancy", "city", "street", "has_mortgage", "nadlan_page"):
+    for field in ("occupancy", "city", "street", "has_mortgage", "nadlan_page", "land_parcel"):
         if field in changes:
             setattr(details, field, changes[field])
     if (details.street, details.city) != address:
@@ -553,7 +566,8 @@ def stored_sales(sales: Sequence[Sale] | None) -> list[dict[str, Any]] | None:
          "share": f"{s.share:f}", "rooms": None if s.rooms is None else f"{s.rooms:f}",
          "floor": s.floor, "note": s.note,
          "parts": [{"price": f"{p.price:f}", "share": f"{p.share:f}"} for p in s.parts],
-         "sale_value": None if s.sale_value is None else f"{s.sale_value:f}"}
+         "sale_value": None if s.sale_value is None else f"{s.sale_value:f}",
+         "land_parcel": s.land_parcel}
         for s in sales
     ]  # fmt: skip
 
@@ -597,7 +611,7 @@ def compare_sales(
         _check_parts(s)
     home = load_home(session, session.get_one(Account, details.account_id))
     assert home is not None  # a property always has a value
-    return compare(home, details.area_sqm, sales, day, today)
+    return compare(home, details.area_sqm, sales, day, today, details.land_parcel)
 
 
 def estimate_of(found: Comparison, sales: Sequence[Sale]) -> Value:

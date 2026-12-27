@@ -1211,7 +1211,8 @@
           "area_sqm": "Size:",
           "has_mortgage": "Mortgage:",
           "index_series": "House-price index:",
-          "nadlan_page": "Page on nadlan.gov.il:"
+          "nadlan_page": "Page on nadlan.gov.il:",
+          "land_parcel": "Block, parcel and sub-parcel:"
         },
         "alike": {
           "name": "You already have a property called {{name}}.",
@@ -3338,6 +3339,13 @@
       "sqmHint": "Helps compare it with homes sold nearby.",
       "nadlan": "Link to its page on nadlan.gov.il",
       "nadlanHint": "Find the address there and paste the link of its page, or of its street or neighbourhood if the address has few sales. tik keeps only the link and never reads the site.",
+      "landLabel": "Block and parcel (gush and helka)",
+      "landHint": "tik then marks the sales in the same building when it reads a list of sales. The numbers are in the purchase contract, or in a land-registry extract (nesach tabu). The sub-parcel may be left out.",
+      "land": {
+        "block": "Block (gush)",
+        "parcel": "Parcel (helka)",
+        "sub": "Sub-parcel (tat helka)"
+      },
       "costs": "Costs of buying ({{currency}})",
       "costsHint": "Purchase tax, lawyer, broker. They make the return more accurate. A cost with no date, or from before the purchase, counts on the purchase day; the return since the start uses the day it was paid.",
       "costsLabel": "Costs of buying",
@@ -3405,7 +3413,8 @@
         "use": "Choose how it is used.",
         "start": "Choose one.",
         "date": "Enter a date that isn't after today.",
-        "amount": "Enter a positive amount, with at most two decimals."
+        "amount": "Enter a positive amount, with at most two decimals.",
+        "land": "Enter a whole number."
       },
       "failed": "It wasn't saved. Try again.",
       "errors": {
@@ -3434,6 +3443,7 @@
         "rows_before": "Rent or costs are recorded from before this date, so the property can't start after them.",
         "property_changed": "Something else changed this property at the same time. Try again.",
         "bad_link": "This isn't a link to an address, a street or a neighbourhood on nadlan.gov.il. Open its page there and copy the link.",
+        "bad_parcel": "The block, the parcel and the sub-parcel must be whole numbers, and are only of a property in Israel.",
         "no_area": "Add the property's size in its details first: the estimate is by size.",
         "bad_share": "The share sold must be a number above 0 and at most 1.",
         "too_few_sales": "An estimate needs at least three sales.",
@@ -3511,6 +3521,7 @@
       },
       "noLink": "In Israel, nadlan.gov.il lists the sales at an address, in its street and in its neighbourhood. A link to one of these pages can be kept in the property's details.",
       "sale": "Sale {{n}}",
+      "sameBuilding": "Same building",
       "fields": {
         "date": "Date of sale",
         "sqm": "Size (m²)",
@@ -3542,6 +3553,7 @@
       "ask": "Tick each one that is right, or correct the sale above.",
       "checks": {
         "future": "Sale {{n}} is dated after today. The date is right.",
+        "own_home": "Sale {{n}} has your property's own block, parcel and sub-parcel, so it may be your own purchase. Tick to count it anyway, or remove it.",
         "per_sqm": "The price of sale {{n}} looks like a price per m². It is the full price.",
         "same_sale": "Sale {{n}} has the same day, size and price as sale {{other}}. They are two different sales.",
         "far_above": "Sale {{n}} comes to {{perSqm}} per m², far above the others. It is right.",
@@ -3571,6 +3583,12 @@
         "kindsNote": "Remove those that aren't like your home.",
         "street": "The search was of the street {{street}}, and your home is at {{own}}. Sales nearby are fine to compare.",
         "noCity": "The property has no city in its details, so check that the sales are near it.",
+        "building_one": "One sale is in the same building (the same block and parcel). It is the first of the file's sales.",
+        "building_other": "{{count}} sales are in the same building (the same block and parcel). They are the first of the file's sales.",
+        "noneInBuilding": "None of the sales is known to be in the same building.",
+        "noParcel": "With the block and parcel in the property's details, tik marks the sales in the same building and lists them before the file's others.",
+        "parcelUnread_one": "tik can't read the block and parcel of one sale, so it can't tell whether it is in the same building.",
+        "parcelUnread_other": "tik can't read the block and parcel of {{count}} sales, so it can't tell whether they are in the same building.",
         "city": "The sales are in {{cities}}, and the property is in {{own}}. Use them anyway.",
         "apart": "Some rows have the same parcel and day, but don't make up one home, so each is a sale of its own here: {{rows}}. I checked them.",
         "apartRow": "{{parcel}} on {{date}}",

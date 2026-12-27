@@ -115,7 +115,8 @@ def test_from_an_empty_portfolio_to_the_property_with_its_rows_and_values(
     assert p["new_property"] == {
         "name": "Flat", "country": "IL", "currency": "ILS", "occupancy": "rented",
         "city": "Haifa", "street": "Example 12", "area_sqm": "82.5", "has_mortgage": True,
-        "house_price_index": None, "nadlan_url": None, "alike": [], "first_value": {
+        "house_price_index": None, "nadlan_url": None, "land_parcel": None, "alike": [],
+        "first_value": {
             "date": "2025-01-05", "month_only": False, "amount": "900000", "kind": "purchase",
         },
     }  # fmt: skip
@@ -573,13 +574,33 @@ def test_the_link_the_person_gave_is_kept_by_its_kind_and_number(ready: Assistan
     assert homes_of(a)[0]["nadlan_url"] == street
 
 
+def test_the_block_and_parcel_a_document_states(ready: Assistant) -> None:
+    a = ready
+    propose(a, land_parcel="10001-0020-003")
+    [p] = shown(a)
+    assert p["new_property"]["land_parcel"] == "10001-20-3"
+    approve(a, p)
+    [home] = homes_of(a)
+    assert home["land_parcel"] == about(a)["land_parcel"] == "10001-20-3"
+    assert "its block and parcel" in change(a, home["account_id"], land_parcel="10001/20/4")[1]
+    [p] = shown(a)
+    assert p["details"]["changes"] == [
+        {"field": "land_parcel", "now": "10001-20-3", "proposed": "10001-20-4"}]  # fmt: skip
+    assert approve(a, p)["not_approved"] == []
+    assert homes_of(a)[0]["land_parcel"] == "10001-20-4"
+    for tool in ({"account_id": home["account_id"]}, None):
+        name = "propose_property" if tool is None else "propose_property_details"
+        given = FLAT if tool is None else tool | WHY
+        assert "whole numbers" in refusal(a, name, **given, land_parcel="20")
+
+
 def test_a_property_proposed_before_tik_took_an_index_is_still_added(ready: Assistant) -> None:
     a = ready
     propose(a, city="Haifa")
     with db(a.browser.client).sessions.begin() as s:
         [sent] = s.scalars(select(Proposal))
         old = {k: v for k, v in sent.answer["property"].items()
-               if k not in ("index_series", "nadlan_page")}  # fmt: skip
+               if k not in ("index_series", "nadlan_page", "land_parcel")}  # fmt: skip
         sent.answer = sent.answer | {"property": old}
     approve(a, *shown(a))
     assert homes_of(a)[0]["index_series"] == DISTRICTS[3]

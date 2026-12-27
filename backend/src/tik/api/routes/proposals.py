@@ -232,6 +232,9 @@ class NewHomeOut(Out):
     nadlan_url: str | None = Field(
         description="the page of deals of its address, street or neighbourhood on nadlan.gov.il"
     )
+    land_parcel: str | None = Field(
+        description="its block, parcel and sub-parcel, such as 10001-20-3; null: not said"
+    )
     alike: list[AlikePropertyOut] = Field(
         description="the portfolio's properties with its name or address: ask whether it is another"
     )
@@ -265,11 +268,11 @@ class NewAccountOut(Out):
 
 class DetailChangeOut(Out):
     field: Literal["name", "occupancy", "city", "street", "area_sqm", "has_mortgage",
-                   "index_series", "nadlan_page"]  # fmt: skip
+                   "index_series", "nadlan_page", "land_parcel"]  # fmt: skip
     now: str | None = Field(
         description="null: not known. A yes or no is true or false. index_series: an American "
         "metropolitan area's name, `national`, or `district` for that of an Israeli town's "
-        "district. nadlan_page: its link"
+        "district. nadlan_page: its link. land_parcel: its block, parcel and sub-parcel"
     )
     proposed: str
 
@@ -404,7 +407,8 @@ def _new_home(session: Session, p: Proposal) -> NewHomeOut:
         occupancy=home.occupancy, city=home.city, street=home.street, area_sqm=home.area_sqm,
         has_mortgage=home.has_mortgage,
         house_price_index=None if home.index_series is None else index_name(home.index_series),
-        nadlan_url=nadlan_url(home.nadlan_page), first_value=_value(home.first),
+        nadlan_url=nadlan_url(home.nadlan_page), land_parcel=home.land_parcel,
+        first_value=_value(home.first),
         alike=[AlikePropertyOut.model_validate(a) for a in proposals.alike_now(session, p)],
     )  # fmt: skip
 
@@ -591,6 +595,7 @@ def _add_home(session: Session, portfolio: Portfolio, p: Proposal) -> None:
         has_mortgage=home.has_mortgage,
     )  # fmt: skip
     details.nadlan_page = home.nadlan_page
+    details.land_parcel = home.land_parcel
     after_added(session, details)
     # For the assistant, which goes on with its rows and values (`list_prepared`).
     p.answer = p.answer | {"account": details.account_id}

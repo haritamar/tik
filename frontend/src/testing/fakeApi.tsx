@@ -776,6 +776,7 @@ export const FLAT: S["PropertyOut"] = {
   paid_days_in_rows: [],
   to_pay: null,
   nadlan_url: null,
+  land_parcel: null,
   location: {
     check: null,
     matched: null,

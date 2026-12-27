@@ -46,6 +46,20 @@ interface CostLine {
 let nextCostKey = 0;
 const blankCost = (): CostLine => ({ key: nextCostKey++, amount: "", date: "", kind: "" });
 const isBlankCost = (c: CostLine) => c.amount.trim() === "" && c.date === "" && c.kind === "";
+/** Where it is in Israel's land registry, as typed. */
+interface Land {
+  block: string;
+  parcel: string;
+  sub: string;
+}
+const LAND = ["block", "parcel", "sub"] as const;
+const LAND_PATTERNS = {
+  block: /^0*[1-9]\d{0,5}$/,
+  parcel: /^0*[1-9]\d{0,4}$/,
+  sub: /^0*[1-9]\d{0,4}$/,
+};
+/** The sub-parcel alone may be left out. */
+const isOptional = (field: keyof Land, land: Land) => field === "sub" && land.sub.trim() === "";
 type PaidBy = Property["payments"][number]["paid_by"];
 const PAID_BY: PaidBy[] = ["owner", "mortgage"];
 /** One payment of the price, as typed. */
@@ -171,6 +185,10 @@ export function PropertyForm({
   const [area, setArea] = useState(property?.index_series ?? null);
   const [street, setStreet] = useState(property?.street ?? "");
   const [nadlan, setNadlan] = useState(property?.nadlan_url ?? "");
+  const [land, setLand] = useState<Land>(() => {
+    const [block = "", parcel = "", sub = ""] = property?.land_parcel?.split("-") ?? [];
+    return { block, parcel, sub };
+  });
   const [sqm, setSqm] = useState(property?.area_sqm ?? "");
   const [costs, setCosts] = useState<CostLine[]>(() =>
     property && property.costs.length > 0
@@ -224,7 +242,11 @@ export function PropertyForm({
   // What of the price the payments leave to pay the seller (exact decimals, not floats).
   const toPay = priceOk !== null && listed.length > 0 ? subtractDecimals(priceOk, paid) : null;
   const aboveTheDay = toPay?.startsWith("-") === true;
+  const landTyped = country === "IL" && LAND.some((f) => land[f].trim() !== "");
+  const wrongLand = (field: keyof Land) =>
+    landTyped && !(LAND_PATTERNS[field].test(land[field].trim()) || isOptional(field, land));
   const needed = {
+    land: LAND.some(wrongLand),
     name: name.trim() === "",
     use: use === null,
     start: from === null,
@@ -313,7 +335,16 @@ export function PropertyForm({
       city: city.trim() || null,
       street: street.trim() || null,
       area_sqm: amountOf(sqm),
-      ...(country === "IL" ? { nadlan_link: nadlan.trim() || null } : {}),
+      ...(country === "IL"
+        ? {
+            nadlan_link: nadlan.trim() || null,
+            land_parcel: landTyped
+              ? LAND.map((f) => land[f].trim())
+                  .filter(Boolean)
+                  .join("-")
+              : null,
+          }
+        : {}),
       has_mortgage: mortgage === "unknown" ? null : mortgage === "yes",
       // Only when they changed: saving them again would make their rows anew.
       ...(asksCosts && JSON.stringify(typed) !== JSON.stringify(stored) ? { costs: typed } : {}),
@@ -758,6 +789,38 @@ export function PropertyForm({
                 setNadlan(e.currentTarget.value);
               }}
             />
+          )}
+          {country === "IL" && (
+            <Stack gap={8} role="group" aria-label={t("realEstate.form.landLabel")}>
+              <Box>
+                <Text fz={14} fw={500}>
+                  {t("realEstate.form.landLabel")}
+                </Text>
+                <Text fz={12} c={token("muted")}>
+                  {t("realEstate.form.landHint")}
+                </Text>
+              </Box>
+              <Group gap={12} align="flex-start">
+                {LAND.map((field) => (
+                  <TextInput
+                    key={field}
+                    label={t(`realEstate.form.land.${field}`)}
+                    value={land[field]}
+                    inputMode="numeric"
+                    dir="ltr"
+                    maxLength={12}
+                    onChange={(e) => {
+                      const text = e.currentTarget.value;
+                      setLand((now) => ({ ...now, [field]: text }));
+                    }}
+                    error={
+                      tried && wrongLand(field) ? t("realEstate.form.required.land") : undefined
+                    }
+                    style={{ flex: "1 1 120px" }}
+                  />
+                ))}
+              </Group>
+            </Stack>
           )}
           {!property && (
             <Group gap={12} align="flex-end">

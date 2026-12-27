@@ -264,6 +264,9 @@ function NewHome({ home }: { home: NonNullable<Proposal["new_property"]> }) {
           {indexText(home.house_price_index)}
         </Line>
       )}
+      {home.land_parcel !== null && (
+        <Line label={t("data.proposals.home.fields.land_parcel")}>{isolate(home.land_parcel)}</Line>
+      )}
       {home.nadlan_url !== null && (
         <Line label={t("data.proposals.home.fields.nadlan_page")}>
           {isolate(home.nadlan_url)} <NadlanLink url={home.nadlan_url} />
