@@ -1163,11 +1163,33 @@ def test_an_older_import_elsewhere_isnt_told_as_new_prices(session: Session) -> 
     [(_, a_count)] = figures(seen(session, report, fund, a))
     assert b_count == 1
     assert isinstance(a_count, int) and a_count > 200
-    # From the last stored close on, the count is the same for everyone.
+    # Nothing new is the same for everyone.
     report = RefreshReport()
-    refresh_prices(session, history, day + timedelta(days=3), report)
+    refresh_prices(session, history, day + timedelta(days=1), report)
     assert report.scoped == []
-    assert figures(seen(session, report, fund, LATER)) == [("prices_new", 2)]
+    assert figures(seen(session, report, fund, LATER)) == [("prices_new", 0)]
+
+
+@pytest.mark.parametrize("is_demo", [False, True])
+def test_a_fetch_after_a_gap_counts_only_the_days_each_holder_needs(
+    session: Session, is_demo: bool
+) -> None:
+    """The last stored close is from 40 days ago, for A alone; B bought two days ago. The demo,
+    which never decides anything of a shared security, still has its own count."""
+    fund = security(ticker="IS-FF201.TA")
+    holding(session, fund, date(2025, 1, 10), None)
+    a = session.scalars(select(Portfolio.id)).one()
+    days = [date(2024, 12, 1) + timedelta(days=i) for i in range(200)]
+    history = Listings({"IS-FF201.TA": Quotes(dict.fromkeys(days, D(35000)), "ILA")})
+    refresh_prices(session, history, TODAY - timedelta(days=40), RefreshReport())
+    b = second_holder(session, fund, TODAY - timedelta(days=2))
+    session.get_one(Portfolio, b).is_demo = is_demo
+    report = RefreshReport()
+    refresh_prices(session, history, TODAY, report)
+    assert figures(seen(session, report, fund, a)) == [("prices_new", 40)]
+    # From the day before its account starts, less ten days: 13 days before today, and today.
+    assert figures(seen(session, report, fund, b)) == [("prices_new", 14)]
+    assert figures(seen(session, report, fund, LATER)) == [("prices_new", None)]
 
 
 def test_a_gap_of_a_few_days_is_filled_too(session: Session) -> None:

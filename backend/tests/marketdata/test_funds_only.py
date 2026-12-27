@@ -701,12 +701,11 @@ def test_the_plain_refresh_command_still_asks_everything(
     assert "new price(s) from FUNDER:5100000" in capsys.readouterr().out
 
 
-def test_the_outcomes_count_only_a_fetch_from_the_last_stored_close(session: Session) -> None:
-    """How long the whole range is comes from the holders' rows; what is new since doesn't."""
+def test_the_outcomes_give_no_count_of_the_holders_days(session: Session) -> None:
     fund(session)
     days = [{"c": "2025-03-06", "p": 101.25}]
-    first = refresh_funds(session, TODAY, lambda _url: page(days))
-    assert fund_outcomes(session, first)[0].startswith("fund 5100000: new price(s)")
-    days += [{"c": "2025-03-09", "p": 101.26}, {"c": "2025-03-10", "p": 101.27}]
-    then = refresh_funds(session, TODAY, lambda _url: page(days))
-    assert fund_outcomes(session, then)[0].startswith("fund 5100000: 2 new price(s)")
+    said = []
+    for _ in range(2):
+        report = refresh_funds(session, TODAY, lambda _url: page(days))
+        said.append(fund_outcomes(session, report)[0].partition(",")[0])
+    assert said == ["fund 5100000: new price(s)", "fund 5100000: nothing new"]
