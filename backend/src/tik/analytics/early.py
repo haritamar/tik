@@ -647,7 +647,7 @@ def split_questions(session: Session, portfolio_id: int) -> list[SplitQuestion]:
         .where(Account.id.in_(early_cuts(session, portfolio_id)))
         .order_by(Account.id)
     ):
-        d = checked(session, account)
+        d = checked(session, account, market)
         if d is not None:
             out += early_history(market, d).questions
     return out

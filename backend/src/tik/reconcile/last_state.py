@@ -29,11 +29,11 @@ from tik.db.enums import CashModel, CashSource, Institution
 from tik.db.models import Account, CashSnapshot, HoldingsSnapshot, Import, Transaction
 from tik.reconcile.health import (
     AccountHealth,
+    AccountRows,
     account_health,
     ledger_days,
     reported_or_assumed_cash,
     spark_balance,
-    statements,
 )
 from tik.reconcile.rollback import Opening
 
@@ -86,7 +86,8 @@ def _early(health: AccountHealth, imported: dict[date, tuple[datetime, int]]) ->
 
 def last_checked(session: Session, health: AccountHealth) -> Checked | None:
     """The latest state that passes, for an account whose `health` fails; None when none does.
-    Each step takes away a day or a report, so it ends after as many steps as there are."""
+    Each step takes away a day or a report, so it ends after as many steps as there are; all of
+    them check the rows `health` was made from, so the steps cost no queries."""
     account = health.account
     imported = _imported(session, account.id)
     early = _early(health, imported)
@@ -102,7 +103,7 @@ def last_checked(session: Session, health: AccountHealth) -> Checked | None:
             if len(left) < 2:
                 return None
             without |= {max(left, key=lambda d: imported[d])}
-        found = account_health(session, account, until, without | early)
+        found = account_health(session, account, until, without | early, health.rows)
     if not _grounded(health, found, bool(imported)):
         return None
     # A report left out that is newer than the one the state rests on contradicts it from its day.
@@ -127,12 +128,14 @@ def stated(session: Session, health: AccountHealth, end: date) -> Iterator[State
     """The statements of the account's holdings on or before `end`, the newest first."""
     account = health.account
     rows = [t for t in health.transactions if t.value_date <= end]
+    data = health.rows or AccountRows(session, account)
 
     def blank() -> AccountHealth:
-        return AccountHealth(account, health.coverage, transactions=health.transactions)
+        return AccountHealth(account, health.coverage, transactions=health.transactions,
+                             rows=data)  # fmt: skip
 
     if account.institution.is_pension:
-        ended = [(to, s) for _, to, s in statements(session, account.id) if to <= end]
+        ended = [(to, s) for _, to, s in data.statements if to <= end]
         for day, statement in sorted(ended, key=lambda s: s[0], reverse=True):
             closing = Decimal(statement["closing"])
             out = blank()
@@ -146,19 +149,17 @@ def stated(session: Session, health: AccountHealth, end: date) -> Iterator[State
             yield Stated(out, day)
         return
     for day in sorted(_report_days(session, account, end), reverse=True):
-        yield _reported(session, blank(), rows, day)
+        yield _reported(session, blank(), rows, day, data)
 
 
-def _reported(session: Session, out: AccountHealth, rows: list[Transaction], day: date) -> Stated:
+def _reported(
+    session: Session, out: AccountHealth, rows: list[Transaction], day: date, data: AccountRows
+) -> Stated:
     """What the holdings report of `day` states."""
     account = out.account
     values: dict[int, Decimal] = {}
     quantities: dict[int, Decimal] = {}
-    for h in session.scalars(
-        select(HoldingsSnapshot).where(
-            HoldingsSnapshot.account_id == account.id, HoldingsSnapshot.as_of == day
-        )
-    ):
+    for h in data.holdings.get(day, []):
         if h.quantity:
             quantities[h.security_id] = h.quantity
         if h.value_ils is not None:

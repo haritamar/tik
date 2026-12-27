@@ -144,5 +144,13 @@ def report_tickers(session: Session, securities: Iterable[Security]) -> dict[int
 def default_ticker(session: Session, security: Security) -> str | None:
     """The ticker a security is priced by when nothing is set against it: its own, the catalog's
     or the default (`prices.ticker_for`), else the one its reports name, else the one the refresh
-    job found and checked (old#547). The one place that fixes this order."""
-    return prices.ticker_for(security) or report_ticker(session, security) or security.found_ticker
+    job found and checked (old#547)."""
+    return default_tickers(session, [security])[security.id]
+
+
+def default_tickers(session: Session, securities: Iterable[Security]) -> dict[int, str | None]:
+    """`default_ticker` for many securities in a fixed number of queries, by security id. The one
+    place that fixes the order."""
+    known = {s: prices.ticker_for(s) for s in securities}
+    reported = report_tickers(session, [s for s, ticker in known.items() if not ticker])
+    return {s.id: ticker or reported[s.id] or s.found_ticker for s, ticker in known.items()}
