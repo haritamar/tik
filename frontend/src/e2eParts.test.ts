@@ -39,8 +39,11 @@ function partsInCi(): string[][] {
 test("the parts of CI's e2e job hold every end-to-end test once", async () => {
   const inCi = partsInCi();
   expect(inCi.length).toBeGreaterThan(1);
-  const [every, ...parts] = await Promise.all([[], ...inCi].map(listed));
-  expect(every?.length).toBeGreaterThan(0);
+  // First alone: it fills Playwright's cache of compiled specs. Runs that fill an empty one (as on
+  // CI's runners) at once can give a test the line it has in the compiled file.
+  const every = await listed([]);
+  const parts = await Promise.all(inCi.map(listed));
+  expect(every.length).toBeGreaterThan(0);
   for (const part of parts) expect(part.length).toBeGreaterThan(0);
-  expect(parts.flat().sort()).toEqual(every?.sort());
+  expect(parts.flat().sort()).toEqual(every.sort());
 }, 60_000);
