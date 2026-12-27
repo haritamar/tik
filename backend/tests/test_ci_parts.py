@@ -150,6 +150,22 @@ def test_only_the_migrations_run_in_one_part(job: str) -> None:
     assert only_in_one == expected
 
 
+def test_the_end_to_end_tests_run_in_parts() -> None:
+    """Playwright splits them (#546). That the parts hold every test once is checked with the real
+    Playwright, in frontend/src/e2eParts.test.ts: this suite has no Node."""
+    job = JOBS["e2e"]
+    parts = job["strategy"]["matrix"]["part"]
+    assert parts == [str(n) for n in range(1, len(parts) + 1)]
+    assert len(parts) > 1
+    (step,) = [s for s in job["steps"] if "playwright test" in s.get("run", "")]
+    shard = "--shard=${{ matrix.part }}/${{ strategy.job-total }}"
+    assert step == {"run": f"cd frontend && npx playwright test {shard}"}
+    # Every other step runs in every part, and each part's traces have a name of their own.
+    assert [s["if"] for s in job["steps"] if "if" in s] == ["failure()"]
+    (traces,) = [s["with"] for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert traces["name"] == "playwright-traces-${{ matrix.part }}"
+
+
 def test_the_coverage_gates_read_every_part() -> None:
     """The gates are checked in `coverage`, on what every part uploaded, and nowhere else."""
     uploads = [
