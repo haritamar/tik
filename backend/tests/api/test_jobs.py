@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tik.api.main import _refresh_at_start, create_app
+from tik.config import Settings
 from tik.db.enums import JobKind, JobStatus, TransactionType
 from tik.db.models import Job, Portfolio
+from tik.db.session import Database
 from tik.marketdata.refresh import RefreshReport
 from tik.notes import Note
 
@@ -531,6 +533,44 @@ def test_the_refresh_at_start_starts_the_import_worker_unless_the_app_stops(
         with database(c).sessions() as session:
             assert session.query(Job).count() == 1
     assert kicked == [True]
+
+
+def test_shutdown_stops_a_worker_the_refresh_started_as_the_app_began_to_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from dataclasses import replace
+
+    from tik.api import import_queue
+    from tik.config import get_settings
+
+    asked = threading.Event()  # the refresh is over and asks for a worker
+    looked = threading.Event()  # the shutdown has collected the workers to stop
+    real_stop = import_queue.stop_threads
+    workers: list[threading.Thread] = []
+
+    def stop_threads() -> list[threading.Thread]:
+        found = real_stop()
+        looked.set()
+        return found
+
+    def run_queue(*_: object, stop: threading.Event) -> None:
+        stop.wait(30)
+
+    def kick(_tasks: object, db: Database, settings: Settings) -> None:
+        asked.set()
+        assert looked.wait(30)
+        workers.append(import_queue._start_thread(db, settings, 0))
+
+    monkeypatch.setattr(import_queue, "stop_threads", stop_threads)
+    monkeypatch.setattr(import_queue, "run_queue", run_queue)
+    monkeypatch.setattr(import_queue, "kick_if_work", kick)
+    monkeypatch.setattr("tik.api.routes.marketdata.refresh", fake_refresh(RefreshReport()))
+    app = create_app(settings=replace(get_settings(), auto_refresh=True))
+    with TestClient(app):
+        assert asked.wait(30)
+    [worker] = workers
+    assert not worker.is_alive() and app.state.database is None
 
 
 def test_a_failure_at_start_does_not_stop_the_app(monkeypatch: pytest.MonkeyPatch) -> None:

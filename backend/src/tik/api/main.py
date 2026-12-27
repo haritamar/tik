@@ -223,6 +223,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         threads.append(heartbeat.thread)
     for thread in threads:
         thread.join(timeout=THREAD_GRACE)
+    # A refresh that ended as the app began to stop may have started a worker after the look above.
+    late = [t for t in import_queue.stop_threads() if t not in threads]
+    for thread in late:
+        thread.join(timeout=THREAD_GRACE)
+    threads += late
     marketdata.set_beating(False)
     # A refresh or the queue's worker still running keeps its database (the process is ending; the
     # job ends as interrupted and the file it held goes back to the queue: locally at the next
