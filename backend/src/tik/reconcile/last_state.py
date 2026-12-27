@@ -87,7 +87,8 @@ def _early(health: AccountHealth, imported: dict[date, tuple[datetime, int]]) ->
 def last_checked(session: Session, health: AccountHealth) -> Checked | None:
     """The latest state that passes, for an account whose `health` fails; None when none does.
     Each step takes away a day or a report, so it ends after as many steps as there are; all of
-    them check the rows `health` was made from, so the steps cost no queries."""
+    them check the rows `health` was made from, so beyond a
+    fixed few they cost no queries."""
     account = health.account
     imported = _imported(session, account.id)
     early = _early(health, imported)
