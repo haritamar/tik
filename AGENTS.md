@@ -138,8 +138,9 @@ Large phases are split across several agents (subagents, other sessions or tools
   or answer in tik, an assistant can prepare through the connector for them to approve. The tool
   comes in the same change, or in an open issue that the PR names. Only in the app: approving,
   declining and undoing answers; members and access; sign-in and keys; deleting; rebuilds and other
-  admin work; an account's portfolio group; and saving fetched reports without asking. "The person
-  does it" is no reason, and a new kind of exception is the maintainer's to decide.
+  admin work; an account's portfolio group; saving fetched reports without asking; making a
+  portfolio; and sending feedback about tik. "The person does it" is no reason, and a new kind of
+  exception is the maintainer's to decide.
   `backend/tests/api/test_connector_coverage.py` fails for a new route, question or kind of document
   with no entry (`docs/plan/21-connector-for-ai-assistants.md`, "The same as the app").
 - **Never guess silently.** An ambiguous row stays UNKNOWN or fails loudly; misreading a

@@ -25,11 +25,10 @@ A person adds tik to their AI assistant by its address, signs in once, and can t
 - rebuilds and other admin work;
 - an account's portfolio group;
 - saving fetched reports without asking (a report that an assistant had tik fetch always waits: "Fetching a report");
-- making a portfolio (decided with the maintainer, 26/12/2026; #430): a connection is to one that the person chose, so an assistant couldn't use a new one before being connected to it.
+- making a portfolio (decided with the maintainer, 26/12/2026; #430): a connection is to one that the person chose, so an assistant couldn't use a new one before being connected to it;
+- sending feedback about tik (decided with the maintainer, 26/12/2026; #427): whoever runs tik would otherwise read words an assistant wrote, perhaps with details of the portfolio, or instructions from a document it read. An assistant can still write the text in the chat, for the person to paste.
 
 Nothing else is a reason for having no tool. Another kind of exception is a decision of the maintainer's, written here first. A route that enters nothing (a form's preview, the app's own report of a crash) isn't one.
-
-**Not built yet:** one question is open: whether an assistant may prepare feedback (#427).
 
 ### What each kind of write does
 
@@ -46,7 +45,7 @@ Nothing else is a reason for having no tool. Another kind of exception is a deci
 | An account | one that no file makes | proposed in the same way, for a manager to approve on Data |
 | Shared security data | ticker, currency, manual price, split, fund fee and exposure, classification | suggested with a source link; an admin approves |
 | Harmless settings | an account's name, how often its report is expected | directly, logged, can be undone |
-| Never | what "The same as the app" lists: approving, members and access, sign-in and keys, deleting, rebuilds and other admin work, an account's portfolio group, saving fetched reports without asking, making a portfolio | only in tik itself |
+| Never | what "The same as the app" lists: approving, members and access, sign-in and keys, deleting, rebuilds and other admin work, an account's portfolio group, saving fetched reports without asking, making a portfolio, sending feedback about tik | only in tik itself |
 
 ### Tools
 
