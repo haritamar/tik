@@ -1283,6 +1283,25 @@ def test_a_last_entry_longer_than_the_tail_still_tells_its_time(
     assert claude.stopped() == ["s7"]
 
 
+def test_a_long_transcript_without_times_is_read_once_to_its_start(
+    transcripts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orc, "TAIL", 1000)
+    sizes: list[int] = []
+    read = orc.last_lines
+
+    def counted(path: Path, size: int) -> Any:
+        sizes.append(size)
+        assert len(sizes) < 9, "it doesn't stop"
+        return read(path, size)
+
+    monkeypatch.setattr(orc, "last_lines", counted)
+    entry = transcripts(session(7), *[{"type": "cost-state"}] * 200)
+    assert 4000 < orc.transcript_path(orc.Session.from_json(entry)).stat().st_size < 8000
+    assert orc.last_entry(orc.Session.from_json(entry)) is None
+    assert sizes == [1000, 2000, 4000, 8000]
+
+
 def test_an_agents_folder_that_cannot_be_listed_is_unreadable(
     transcripts: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
