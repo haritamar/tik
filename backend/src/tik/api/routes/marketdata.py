@@ -226,12 +226,14 @@ def _job_out(
             continue
         shown.append(f"{label(security)}: {text}")
     results: list[RefreshResultOut] = []
-    told: set[tuple[int, str]] = set()  # (security id, code) of this portfolio's own lines
+    # (security id, code, source) of this portfolio's own lines: a bond is asked of two sources, and
+    # what one of them did doesn't hide the other's.
+    told: set[tuple[int, str, object]] = set()
     for found in result.get("scoped", []):
         security = securities.get(found["security_id"])
         if found["portfolio_id"] != portfolio_id or security is None:
             continue
-        told.add((found["security_id"], found["code"]))
+        told.add((found["security_id"], found["code"], found["params"].get("provider")))
         shown.append(f"{label(security)}: {found['text']}")
         results.append(RefreshResultOut(
             security_id=found["security_id"], security_name=security.name,
@@ -243,7 +245,7 @@ def _job_out(
             security = securities.get(found["security_id"])
             if found["security_id"] not in mine or security is None:
                 continue
-            if (found["security_id"], found["code"]) in told:
+            if (found["security_id"], found["code"], found["params"].get("provider")) in told:
                 continue  # its own line says it, with its own reason: not twice
             line = f"{label(security)}: {found['text']}"
             if line not in shown:  # a line for later holders only (`RefreshReport.for_others`)

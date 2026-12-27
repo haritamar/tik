@@ -975,9 +975,9 @@ def _rebuild_running(db: Database) -> bool:
 
 
 def cmd_refresh_funds() -> int:
-    """`refresh-market-data --funds`: the Israeli funds' prices, from Funder, written to the
-    configured database (a hosted one, from a computer that Funder answers). Not a job: the hosted
-    app's "last refresh" stays the hosted refresh's."""
+    """`refresh-market-data --funds`: the Israeli funds' and bonds' prices, from Funder, written
+    to the configured database (a hosted one, from a computer that Funder answers). Not a job:
+    the hosted app's "last refresh" stays the hosted refresh's."""
     from datetime import date
 
     from sqlalchemy.exc import SQLAlchemyError
@@ -1008,7 +1008,7 @@ def cmd_refresh_funds() -> int:
         return 1
     finally:
         db.close()
-    for line in lines if report.lines or report.results else ["no fund prices to refresh"]:
+    for line in lines if report.lines or report.results else ["no fund or bond prices to refresh"]:
         print(line)
     return 1 if report.failed else 0
 
@@ -1734,7 +1734,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_refresh = sub.add_parser("refresh-market-data", help="fetch new FX rates and CPI values")
     p_refresh.add_argument("--funds", action="store_true",
-                           help="only the Israeli funds' prices, from Funder, into the configured "
+                           help="only the Israeli funds' and bonds' prices, from Funder, into the "
+                                "configured "
                                 "database (never migrates it; not when hosted)")  # fmt: skip
     p_refresh.set_defaults(func=cmd_refresh_market_data)
 

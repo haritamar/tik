@@ -27,6 +27,7 @@ from tik.db.models import Account, HoldingsSnapshot, Price, Security, Transactio
 from tik.ingest.claims import holders, lock_securities, open_claims
 from tik.marketdata import catalog, fund_catalog
 from tik.marketdata.funder import FUNDER
+from tik.marketdata.kinds import from_bond_page
 from tik.marketdata.tase import tase_number
 from tik.notes import Note
 from tik.reconcile.early_reports import early_cuts, is_early
@@ -38,7 +39,8 @@ ANSWERS = (SecurityKind.BOND, SecurityKind.MUTUAL_FUND, SecurityKind.MONEY_MARKE
            SecurityKind.STOCK, SecurityKind.ETF)  # fmt: skip
 DEFAULTS = (SecurityKind.ETF, SecurityKind.MUTUAL_FUND)  # what it has while nothing says
 # Prices some source gave for it: not a report's, a trade's or one entered by hand. Nor a file from
-# TASE's site: it is taken only for a security already known as a bond, so it settles nothing.
+# TASE's site or from Funder's bond page: they are read only for a security already known as a bond,
+# so they settle nothing.
 SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.GSHEET,
            PriceSource.OTHER_LISTING, PriceSource.MAYA_FILE)  # fmt: skip
 
@@ -93,10 +95,11 @@ def unknown_kind(session: Session, security: Security) -> bool:
         or listed(number)
     ):
         return False
-    priced = select(Price.security_id).where(
-        Price.security_id == security.id, Price.source.in_(SOURCES)
-    )
-    return session.scalar(priced.limit(1)) is None
+    priced = select(Price.source).where(Price.security_id == security.id, Price.source.in_(SOURCES))
+    sources = set(session.scalars(priced.distinct()))
+    if sources == {PriceSource.FUNDER}:
+        return from_bond_page(session, security)
+    return not sources
 
 
 def found_by_refresh(security: Security) -> bool:

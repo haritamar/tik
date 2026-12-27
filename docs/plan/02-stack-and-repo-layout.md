@@ -15,7 +15,7 @@ A FastAPI backend in Python and a React + TypeScript frontend with Mantine. All 
 | Read PDF | pypdf | Pension and insurance reports |
 | Read XML | defusedxml | Uploaded files: entities and DTDs are refused |
 | XIRR | pyxirr |  |
-| Prices | yfinance (ETFs, stocks, crypto), Funder (Israeli mutual funds) | Per-security ticker, checked against the reports' own prices |
+| Prices | yfinance (ETFs, stocks, crypto), Funder (Israeli mutual funds and bonds) | Per-security ticker, checked against the reports' own prices |
 | HTTP | the standard library | CBS, Bank of Israel and the broker APIs |
 | Sign-in, keys | PyJWT (OpenID Connect), google-auth (Google Cloud), itsdangerous, cryptography | Hosted mode |
 | Tests | pytest, FastAPI TestClient |  |

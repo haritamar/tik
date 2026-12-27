@@ -92,19 +92,29 @@ def set_ticker(session: Session, security: Security, given: str | None) -> str |
 TICKER_SOURCES = (PriceSource.YFINANCE, PriceSource.FUNDER, PriceSource.OTHER_LISTING)
 
 
+def ticker_sources(security: Security) -> tuple[PriceSource, ...]:
+    """`TICKER_SOURCES`, without Funder for a bond: its page is found by the security number,
+    whatever the ticker, so another ticker says nothing against those prices."""
+    if security.kind is SecurityKind.BOND:
+        return tuple(s for s in TICKER_SOURCES if s is not PriceSource.FUNDER)
+    return TICKER_SOURCES
+
+
 def has_fetched_prices(session: Session, security: Security) -> bool:
     """Whether any close its ticker brought is stored."""
     found = select(Price.date).where(
-        Price.security_id == security.id, Price.source.in_(TICKER_SOURCES)
+        Price.security_id == security.id, Price.source.in_(ticker_sources(security))
     )
     return session.scalar(found.limit(1)) is not None
 
 
 def forget_prices(session: Session, security: Security) -> None:
     """Drop what the security's ticker brought: its fetched closes and Yahoo's splits. Manual prices
-    and splits, and a Maya file's prices, stay. Doesn't commit."""
+    and splits, a Maya file's prices and a bond's from Funder stay. Doesn't commit."""
     session.execute(
-        delete(Price).where(Price.security_id == security.id, Price.source.in_(TICKER_SOURCES))
+        delete(Price).where(
+            Price.security_id == security.id, Price.source.in_(ticker_sources(security))
+        )
     )
     session.execute(
         delete(SecuritySplit).where(

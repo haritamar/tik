@@ -350,7 +350,7 @@ def test_cli_funds_with_nothing_to_do_and_a_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     assert main(["refresh-market-data", "--funds"]) == 0
-    assert capsys.readouterr().out == "no fund prices to refresh\n"
+    assert capsys.readouterr().out == "no fund or bond prices to refresh\n"
     add_fund(settings)
     monkeypatch.setattr("tik.marketdata.refresh.http_get", lambda url: "<html>x</html>")
     assert main(["refresh-market-data", "--funds"]) == 1
