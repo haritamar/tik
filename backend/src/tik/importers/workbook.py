@@ -129,7 +129,7 @@ def _text(element: ET.Element) -> str:
         if child.tag == f"{_NS}t":
             parts.append(child.text or "")
         elif child.tag == f"{_NS}r":
-            parts.extend(t.text or "" for t in child.iter(f"{_NS}t"))
+            parts.extend(t.text or "" for t in child.iterfind(f"{_NS}t"))
     return "".join(parts)
 
 
@@ -138,7 +138,7 @@ def _shared_strings(zf: SafeZip) -> list[str]:
         root = DET.fromstring(zf.read("xl/sharedStrings.xml"), forbid_dtd=True)
     except KeyError:
         return []
-    return [_text(si) for si in root.iter(f"{_NS}si")]
+    return [_text(si) for si in root.iterfind(f"{_NS}si")]
 
 
 def _elements(xml: bytes, tag: str, limit: int, what: str) -> list[dict[str, str]]:
@@ -198,12 +198,13 @@ def _parse_sheet(xml: bytes, shared: list[str], budget: _Budget) -> list[Row]:
     rows: dict[int, Row] = {}  # only rows with a value
     next_row = 0
     end = -1  # the last row element's index, empty or not
-    for row_el in DET.fromstring(xml, forbid_dtd=True).iter(f"{_NS}row"):
+    root = DET.fromstring(xml, forbid_dtd=True)
+    for row_el in root.iterfind(f"{_NS}sheetData/{_NS}row"):
         row_index = _row_index(row_el.get("r"), next_row)
         next_row = row_index + 1
         row: Row = []
         next_col = 0
-        for c in row_el.iter(f"{_NS}c"):
+        for c in row_el.iterfind(f"{_NS}c"):
             ref = _CELL_REF.fullmatch(c.get("r") or "")
             col = _column_index(ref.group(1)) if ref else next_col
             if col is not None and col >= MAX_COLUMNS:  # a cell with no reference, after XFD

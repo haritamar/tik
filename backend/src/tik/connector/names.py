@@ -18,7 +18,8 @@ from tik.db.models import Account, LoanNotice, LoanYear, Security
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
 _DAY = re.compile(r"(\b\d\d/\d\d/\d{4}\b)")
-_DIGITS = re.compile(r"\d(?:[\W_]{0,5}\d)*")  # with what people write between them
+_BETWEEN = r"[\W_]{0,5}"  # what people write between the characters of a number
+_DIGITS = re.compile(rf"\d(?:{_BETWEEN}\d)*")
 
 # Said with every answer that repeats a name or a word of a report.
 DATA_NOT_INSTRUCTIONS = (
@@ -53,7 +54,11 @@ def _digits(text: str) -> str:
 def hide_parts(text: str, numbers: list[str]) -> str:
     """`text` without the account numbers in it, nor `PART` digits in a row of one."""
     for number in numbers:
-        text = re.sub(re.escape(number), HIDDEN, text, flags=re.IGNORECASE)
+        # The number as stored, and with other separators or none.
+        characters = [re.escape(c) for c in number if c.isalnum()]
+        for written in (re.escape(number), _BETWEEN.join(characters)):
+            if written:
+                text = re.sub(written, HIDDEN, text, flags=re.IGNORECASE)
     parts = set()
     for number in numbers:
         digits = _digits(number)
