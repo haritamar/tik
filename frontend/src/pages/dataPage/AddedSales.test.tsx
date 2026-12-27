@@ -161,6 +161,34 @@ describe("the card of similar homes' sales an assistant prepared", () => {
     });
   });
 
+  it("marks the sales in the property's building, and asks about the home itself", async () => {
+    const sales = [
+      { land_parcel: "10001-20-3" },
+      { land_parcel: "10001-20" },
+      { land_parcel: "10001-21-3" },
+      {},
+    ];
+    const comparison = stagedSales(sales).preview?.sales?.comparison;
+    if (!comparison) throw new Error("no comparison");
+    const own = { ...nothingAsked, key: "own_home:0", code: "own_home" as const, sale: 0 };
+    const checks = [{ ...own, asks: true }];
+    open(stagedSales(sales, { land_parcel: "10001-20-3", comparison: { ...comparison, checks } }));
+    const mark = en.realEstate.sales.sameBuilding;
+    expect([1, 2, 3, 4].map((n) => within(saleOf(n)).queryByText(mark) !== null)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(within(saleOf(3)).getByText("10001-21-3")).toBeInTheDocument();
+    expect(within(saleOf(4)).queryByText(w.fields.land_parcel)).not.toBeInTheDocument();
+    const asked = within(screen.getByRole("group", { name: w.ask }));
+    fireEvent.click(asked.getByRole("checkbox", { name: w.checks.own_home.replace("{{n}}", "1") }));
+    await waitFor(() => {
+      expect(calls[0]?.body).toEqual({ answers: [], agree: { of: "these", keys: ["own_home:0"] } });
+    });
+  });
+
   it("marks what couldn't be read, and leaves it out", async () => {
     open(
       stagedSales(

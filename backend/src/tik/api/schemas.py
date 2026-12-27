@@ -1215,7 +1215,8 @@ class SaleCheckOut(Out):
         description="far_above, far_below: its price per m² against the middle one; per_sqm: the "
         "price looks like a price per m²; part: only a share was sold, so the price was brought "
         "to the whole home; uneven: its parts were sold at very different prices; area: its size "
-        "is far from the property's; value: the Tax Authority put it at another amount"
+        "is far from the property's; value: the Tax Authority put it at another amount; own_home: "
+        "it has the property's own block, parcel and sub-parcel"
     )
     sale: int = Field(description="its place in the list, from 0")
     other: int | None = Field(description="the earlier sale it looks the same as, or a part of")
@@ -1270,6 +1271,10 @@ class AddedSaleOut(BaseModel):
     floor: int | None
     built: int | None = Field(description="the year")
     kind: str | None = Field(description="the type of home, in the source's words")
+    land_parcel: str | None = Field(
+        description="its block, parcel and sub-parcel (`10001-20-3`, or `10001-20` with no "
+        "sub-parcel); null: not said"
+    )
     source_text: str | None = Field(description="the words of the document it was read from")
     unclear: list[str] = Field(description="the fields that couldn't be read with confidence")
     left_out: bool
@@ -1282,6 +1287,9 @@ class AddedSalesOut(BaseModel):
     source: str = Field(description="what the document is")
     currency: str
     area_sqm: Money | None = Field(description="the property's own size")
+    land_parcel: str | None = Field(
+        description="the property's own; a sale with the same first two numbers is in its building"
+    )
     sales: list[AddedSaleOut]
     counted: list[int] = Field(
         description="the numbers of the sales compared, in the order of `comparison`"

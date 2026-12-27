@@ -10,10 +10,11 @@ here is refused, so that no part of a batch is ever left out silently:
      "currency": "ILS",                                of every price
      "sales": [{"date": "2024-05-03", "area_sqm": "80", "price": "950000", "share": "0.5",
                 "rooms": "3.5", "floor": 2, "built": 1995, "type": "apartment",
-                "source_text": "...", "unclear": []}]}
+                "land_parcel": "10001-20-3", "source_text": "...", "unclear": []}]}
 
 `price` is of the share sold, and no `share` is the whole home. `unclear` names the fields that the
-assistant couldn't read with confidence: a sale with any is only shown. Sales are numbered from 1.
+assistant couldn't read with confidence: a sale with any is only shown. `land_parcel` is as
+`tik.land_parcel` stores it. Sales are numbered from 1.
 Like a property's values (`added_values.py`) it is no report, so no parser of
 `importers/detect.py` reads it: an upload can't be one, and a rebuild leaves it out."""
 
@@ -29,6 +30,7 @@ from typing import Any
 from tik.importers.added import _day, _is_count, _known, _text
 from tik.importers.base import ParseError, number
 from tik.importers.manual import CURRENCIES, MANUAL_PREFIX
+from tik.land_parcel import read_parcel
 
 FORMAT = "tik added sales"
 FORMAT_VERSION = 1
@@ -37,8 +39,8 @@ KEYS = ("format", "version", "account", "source", "currency", "sales")
 NEEDED = ("date", "area_sqm", "price")
 UNCLEAR = (*NEEDED, "share")  # what the estimate is made of
 SALE_KEYS = (
-    "date", "area_sqm", "price", "share", "rooms", "floor", "built", "type", "source_text",
-    "unclear",
+    "date", "area_sqm", "price", "share", "rooms", "floor", "built", "type", "land_parcel",
+    "source_text", "unclear",
 )  # fmt: skip
 
 
@@ -55,6 +57,7 @@ class SentSale:
     floor: int | None
     built: int | None
     kind: str | None
+    land_parcel: str | None  # its block, parcel and sub-parcel (`tik.land_parcel`)
     source_text: str | None
     unclear: tuple[str, ...]
 
@@ -135,6 +138,9 @@ def _sale(index: int, sale: Any) -> SentSale:
         text = _text(sale, key, where)
         return number(text) if text else None
 
+    parcel = _text(sale, "land_parcel", where) or None
+    if parcel is not None and read_parcel(parcel) != parcel:
+        raise ParseError(f"{where}: 'land_parcel' must be a block, a parcel and a sub-parcel")
     said = _text(sale, "date", where)
     return SentSale(
         number=index,
@@ -146,6 +152,7 @@ def _sale(index: int, sale: Any) -> SentSale:
         floor=_whole(sale, "floor", where),
         built=_whole(sale, "built", where),
         kind=_text(sale, "type", where) or None,
+        land_parcel=parcel,
         source_text=_text(sale, "source_text", where) or None,
         unclear=tuple(unclear),
     )

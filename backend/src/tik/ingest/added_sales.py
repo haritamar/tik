@@ -48,7 +48,8 @@ class SalesCheck:
     left_out: frozenset[int]
     counted: tuple[int, ...]  # the numbers of the sales compared, in the comparison's order
     sales: tuple[Sale, ...]
-    area_sqm: Decimal | None  # the property's own
+    area_sqm: Decimal | None  # the property's own, as is `land_parcel`
+    land_parcel: str | None
     comparison: Comparison | None  # None: they can't be compared
     asked_of: str  # stands for what the checks are about: which sales, beside what size
     agreed: frozenset[str]
@@ -67,7 +68,7 @@ def as_sale(sent: SentSale) -> Sale:
     return Sale(
         day=sent.day, area_sqm=sent.area_sqm, price=sent.price,
         share=Decimal(1) if sent.share is None else sent.share, rooms=sent.rooms, floor=sent.floor,
-        note=" · ".join(t for t in told if t) or None,
+        note=" · ".join(t for t in told if t) or None, land_parcel=sent.land_parcel,
     )  # fmt: skip
 
 
@@ -81,7 +82,7 @@ def check(session: Session, imp: Import, batch: SalesBatch, today: date) -> Sale
     counted, sales = tuple(s.number for s in clear), tuple(map(as_sale, clear))
     asked_of = _digest(counted, details.area_sqm)
     said = given.get(AGREED) or {}
-    agreed = frozenset(said.get("keys") or ()) if said.get("of") == asked_of else frozenset()
+    ticked = frozenset(said.get("keys") or ()) if said.get("of") == asked_of else frozenset()
     conflicts: list[Note] = []
     if unclear := [s.number for s in kept if s.unclear]:
         words = "have a detail that couldn't be read with confidence: leave them out, or ask for "
@@ -93,8 +94,13 @@ def check(session: Session, imp: Import, batch: SalesBatch, today: date) -> Sale
         new_value(session, details, estimate_of(found, sales), today, beside=beside)
     except PropertyError as e:
         conflicts.append(_refusal(e))
+    # A question can go while its tick stays (the property's parcel or its index changed): the tick
+    # counts only while it is asked, or it would be sent back with the next one and refused.
+    asked = {c.key for c in found.checks if c.asks} if found else set()
+    agreed = ticked & asked
     result = SalesCheck(
-        batch, left_out, counted, sales, details.area_sqm, found, asked_of, agreed
+        batch, left_out, counted, sales, details.area_sqm, details.land_parcel, found, asked_of,
+        agreed,
     )  # fmt: skip
     if waits := {counted[c.sale] for c in result.asks if c.key not in agreed}:
         conflicts.append(_of(UNANSWERED, waits, "are asked about: answer each, or leave it out"))

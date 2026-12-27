@@ -10932,6 +10932,18 @@
             "title": "Kind",
             "description": "the type of home, in the source's words"
           },
+          "land_parcel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Parcel",
+            "description": "its block, parcel and sub-parcel (`10001-20-3`, or `10001-20` with no sub-parcel); null: not said"
+          },
           "source_text": {
             "anyOf": [
               {
@@ -10968,6 +10980,7 @@
           "floor",
           "built",
           "kind",
+          "land_parcel",
           "source_text",
           "unclear",
           "left_out"
@@ -11009,6 +11022,18 @@
             ],
             "title": "Area Sqm",
             "description": "the property's own size"
+          },
+          "land_parcel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Parcel",
+            "description": "the property's own; a sale with the same first two numbers is in its building"
           },
           "sales": {
             "items": {
@@ -11056,6 +11081,7 @@
           "source",
           "currency",
           "area_sqm",
+          "land_parcel",
           "sales",
           "counted",
           "comparison",
@@ -22193,7 +22219,7 @@
           },
           "code": {
             "$ref": "#/components/schemas/SaleCheck",
-            "description": "far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount"
+            "description": "far_above, far_below: its price per m² against the middle one; per_sqm: the price looks like a price per m²; part: only a share was sold, so the price was brought to the whole home; uneven: its parts were sold at very different prices; area: its size is far from the property's; value: the Tax Authority put it at another amount; own_home: it has the property's own block, parcel and sub-parcel"
           },
           "sale": {
             "type": "integer",

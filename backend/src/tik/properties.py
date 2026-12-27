@@ -380,7 +380,8 @@ def set_details(session: Session, details: Property, changes: Mapping[str, Any])
     if "area_sqm" in changes:
         area = changes["area_sqm"]
         details.area_sqm = None if area is None else check_area(area)
-    if changes.keys() & {"area_sqm", "index_series", "city"}:  # what waiting sales go by
+    # What waiting sales go by.
+    if changes.keys() & {"area_sqm", "index_series", "city", "land_parcel"}:
         mark_previews_due(session, account.portfolio_id, accounts=[account.id])
     address = (details.street, details.city)
     for field in ("occupancy", "city", "street", "has_mortgage", "nadlan_page", "land_parcel"):
