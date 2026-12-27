@@ -6,6 +6,7 @@ import { createQueryClient, Providers } from "../../app/Providers";
 import en from "../../i18n/en.json";
 import { usePortfolio } from "../../portfolio/PortfolioProvider";
 import { COLOR_SCHEME_KEY } from "../../theme/theme";
+import type { RebuildNote } from "../dataPage/dataApi";
 import { account } from "../dataPage/testFixtures";
 import { SettingsPage } from "./SettingsPage";
 
@@ -26,6 +27,8 @@ interface State {
   /** What the rebuild job answers when polled (a started one is "pending" first). */
   rebuildJob: Record<string, unknown> | null;
   started: number;
+  rebuildNotes: RebuildNote[];
+  rebuildBackup: boolean;
   keys: { kind: string; set: boolean; updated_at: string | null; readable: boolean }[];
   members: Member[];
   invitations: { id: number; email: string; role: Member["role"] }[];
@@ -120,7 +123,9 @@ function serve() {
           data_dir: "/tmp/tik-data",
           read_only: false,
           cpi_convention: "known",
+          rebuild_backup: state.rebuildBackup,
         },
+        "/api/health/rebuild": state.rebuildNotes,
       };
       return path in routes ? json(routes[path]) : json({ code: "not_found" }, 404);
     }),
@@ -255,6 +260,8 @@ beforeEach(() => {
     isLocal: true,
     rebuildJob: null,
     started: 0,
+    rebuildNotes: [],
+    rebuildBackup: true,
     keys: [
       { kind: "kraken", set: false, updated_at: null, readable: true },
       { kind: "ibkr", set: true, updated_at: "2026-11-30T09:00:00Z", readable: true },
@@ -566,6 +573,58 @@ describe("Settings", () => {
       ).toBeInTheDocument();
       expect(screen.getByText(/3 rows entered by hand fall inside a report/)).toBeInTheDocument();
       expect(screen.queryByText(/waiting for your answer/)).toBeNull();
+    });
+
+    it("shows what to look at before the button is pressed", async () => {
+      state.rebuildNotes = [
+        {
+          level: "warning",
+          code: "raw_file_missing",
+          params: { file: "march.xlsx", account: "Bank" },
+          text: "x",
+        },
+      ];
+      renderPage();
+      const list = await screen.findByRole("region", { name: r.before });
+      expect(list).toHaveTextContent("The report file march.xlsx (Bank) is missing");
+      expect(list).toHaveTextContent("on the Data page");
+      expect(list).toHaveTextContent(r.beforeNote);
+      // It never blocks the button.
+      fireEvent.click(screen.getByRole("button", { name: r.button }));
+      expect(screen.getByRole("button", { name: r.confirmYes })).toBeEnabled();
+      expect(screen.getByRole("region", { name: r.before })).toBeInTheDocument();
+    });
+
+    it("shows nothing extra without notes, and says when they couldn't be read", async () => {
+      renderPage();
+      const card = await screen.findByRole("region", { name: r.title });
+      await screen.findByText(r.noteBackup);
+      expect(screen.queryByText(r.before)).toBeNull();
+      expect(within(card).queryByRole("button", { name: en.errors.retry })).toBeNull();
+      cleanup();
+      state.fail.add("GET /api/health/rebuild");
+      renderPage();
+      const failed = await screen.findByRole("region", { name: r.title });
+      const retry = await within(failed).findByRole("button", { name: en.errors.retry });
+      state.fail.clear();
+      state.rebuildNotes = [
+        { level: "warning", code: "brand_new_code", params: {}, text: "English fallback" },
+      ];
+      fireEvent.click(retry);
+      expect(await screen.findByText("English fallback")).toBeInTheDocument();
+    });
+
+    it("promises a backup only where the rebuild takes one", async () => {
+      renderPage();
+      expect(await screen.findByText(r.noteBackup)).toBeInTheDocument();
+      cleanup();
+      state.rebuildBackup = false;
+      renderPage();
+      expect(await screen.findByText(r.note)).toBeInTheDocument();
+      await screen.findByText("0.1.0"); // the app's settings have arrived
+      expect(screen.queryByText(r.noteBackup)).toBeNull();
+      expect(r.note).not.toMatch(/backup/i);
+      expect(r.note).toContain("if anything fails nothing changes");
     });
 
     it("says a failure changed nothing", async () => {

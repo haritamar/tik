@@ -1866,6 +1866,7 @@ class SettingsOut(BaseModel):
     data_dir: str = Field(description="where the database, raw files and backups live")
     read_only: bool = Field(description="another machine uses the data directory")
     cpi_convention: str = Field(description='"known" index (the one published by each day)')
+    rebuild_backup: bool = Field(description="a rebuild copies the database first (SQLite only)")
 
 
 class FeedbackElementIn(In):

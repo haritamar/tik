@@ -15,14 +15,24 @@ BACKUPS_KEPT = 30  # per kind, so frequent small answers don't push out the rare
 KINDS = ("import", "answer", "maya", "rebuild", "tracks", "delete")  # why a backup was taken
 
 
+def _database_file(settings: Settings) -> Path | None:
+    path = sqlite_path(settings.db_url)
+    return path if path is not None and path.exists() else None
+
+
+def takes_backups(settings: Settings) -> bool:
+    """Whether `backup_database` copies this database: only a SQLite file, never Postgres."""
+    return _database_file(settings) is not None
+
+
 def backup_database(session: Session, settings: Settings, kind: str = "import") -> Path | None:
     """Copy the SQLite DB to backups/ (consistent online copy, named `tik-<kind>-<time>.db`);
     keep the newest 30 of each kind. None when the database isn't a SQLite file. Errors
     propagate: the caller doesn't write after a failure."""
     if kind not in KINDS:
         raise ValueError(f"unknown backup kind {kind!r}")
-    path = sqlite_path(settings.db_url)
-    if path is None or not path.exists():
+    path = _database_file(settings)
+    if path is None:
         return None
     session.flush()
     backups = settings.backups_dir

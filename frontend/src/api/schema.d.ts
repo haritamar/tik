@@ -9019,6 +9019,11 @@ export interface components {
        * @description "known" index (the one published by each day)
        */
       cpi_convention: string;
+      /**
+       * Rebuild Backup
+       * @description a rebuild copies the database first (SQLite only)
+       */
+      rebuild_backup: boolean;
     };
     /**
      * SignInProviderOut
