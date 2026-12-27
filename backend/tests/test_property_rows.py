@@ -93,6 +93,10 @@ def test_the_template_parses(tmp_path: Path, capsys: pytest.CaptureFixture[str])
         ("repair,owner", T.FEE_OTHER, -100, True),
         ("insurance,owner", T.FEE_OTHER, -100, True),
         ("property_tax,manager", T.FEE_OTHER, -100, False),
+        ("income_tax,owner", T.TAX, -100, True),
+        ("income_tax,manager", T.TAX, -100, False),
+        ("income_tax_refund,owner", T.TAX_REFUND, 100, True),
+        ("income_tax_refund,manager", T.TAX_REFUND, 100, False),
         ("accounting,owner", T.FEE_OTHER, -100, True),
         ("other_cost,owner", T.FEE_OTHER, -100, True),
         ("improvement,owner", T.CASH_DEPOSIT, 100, False),
@@ -111,11 +115,8 @@ def test_every_action(row: str, kind: TransactionType, amount: int, direct: bool
 
 
 def test_every_kind_of_row_can_be_written() -> None:
-    """But a mortgage's payments, which come from the bank's statement, and for now the income tax
-    on the rent and its refund, which no release before this one could read (#465)."""
-    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {
-        PropertyItem.MORTGAGE_PAYMENT, PropertyItem.INCOME_TAX, PropertyItem.INCOME_TAX_REFUND,
-    }  # fmt: skip
+    """But a mortgage's payments, which come from the bank's statement."""
+    assert set(PROPERTY_ACTIONS) == set(PropertyItem) - {PropertyItem.MORTGAGE_PAYMENT}
 
 
 @pytest.mark.parametrize(
@@ -124,6 +125,9 @@ def test_every_kind_of_row_can_be_written() -> None:
         ("02/01/2023,rent,,ILS,100,,", "'through' must say"),
         ("02/01/2023,repair,bank,ILS,100,,", "'through' must say"),
         ("02/01/2023,improvement,,ILS,100,,", "'through' must say"),
+        ("02/01/2023,income_tax,,ILS,100,,", "'through' must say"),
+        ("02/01/2023,income_tax_refund,,ILS,100,,", "'through' must say"),
+        ("02/01/2023,income_tax,owner,ILS,-100,,", "must be positive"),
         ("02/01/2023,withdrawal,owner,ILS,100,,", "only goes through the manager"),
         ("02/01/2023,withdrawal,bank,ILS,100,,", "'through' must say"),
         ("02/01/2023,purchase_costs,manager,ILS,100,,", "only goes through the owner"),

@@ -17,7 +17,7 @@ from tik.importers.added import write as write_added
 from tik.importers.manual import MANAGER, OWNER, PROPERTY_COLUMNS, TITLE
 
 HOME, FLAT = "דירת מגורים", "דירה להשקעה"
-RENT, FEE = D(3600), D("0.08")
+RENT, FEE, INCOME_TAX = D(3600), D("0.08"), D("0.1")
 RATE = D("0.0045")  # a month's interest on both mortgages
 BORROWED, MONTHLY, LOAN_NUMBER = D(900000), D("5400.00"), "12-3456789-01"  # the home's
 FLAT_BORROWED, FLAT_MONTHLY, FLAT_LOAN = D(450000), D("2700.00"), "12-3456789-02"
@@ -113,7 +113,9 @@ def homes(demo: Demo, clock: Clock) -> None:
         (start + timedelta(days=210), Item.REPAIR, MANAGER, D(780), "דוח חברת הניהול"),
         (start + timedelta(days=400), Item.IMPROVEMENT, OWNER, D(24000), "חשבון קבלן"),
         (start + timedelta(days=410), Item.PROPERTY_TAX, OWNER, D(520), "חשבון ארנונה"),
+        (date(start.year + 1, 8, 14), Item.INCOME_TAX_REFUND, OWNER, D(180), "הודעת מס הכנסה"),
     ]
+    collected: dict[int, D] = {}
     months = (today.year - start.year) * 12 + today.month - start.month
     for n in range(months + 1):
         day = add_months(start, n)
@@ -125,12 +127,19 @@ def homes(demo: Demo, clock: Clock) -> None:
             continue  # between two tenants
         rent = RENT + 100 * (n // 12)
         fee = cents(rent * FEE)
+        collected[day.year] = collected.get(day.year, D(0)) + rent
         source = f"דוח חברת הניהול {day:%m/%Y}"
         flat += [
             (day, Item.RENT, MANAGER, rent, source),
             (day, Item.MANAGEMENT_FEE, MANAGER, fee, source),
             (day + timedelta(days=9), Item.WITHDRAWAL, MANAGER, rent - fee, source),
         ]
+    flat += [
+        # A tenth of the year's rent, by the end of the January after it.
+        (date(year + 1, 1, 30), Item.INCOME_TAX, OWNER, cents(rent * INCOME_TAX),
+         f"אישור תשלום מס הכנסה, {year}")
+        for year, rent in collected.items()
+    ]  # fmt: skip
     demo.home_files = [
         _file("home-costs.csv", HOME, home_since(today), today, lived),
         _file("flat-rent.csv", FLAT, start, today, flat),

@@ -51,7 +51,9 @@ institution (#28):
 `through` says whose hands the money went through, and tik never guesses it: `manager` (a property
 manager holds it for the owner until a withdrawal pays it out) or `owner` (paid or received
 directly). `improvement` is money put into the property, which raises its value; `repair` is a
-running cost, which doesn't.
+running cost, which doesn't. `property_tax` is municipal or county tax on the property itself, a
+running cost; `income_tax` is tax on its rent, which counts as tax and not as a cost, and
+`income_tax_refund` is such tax given back.
 """
 
 from __future__ import annotations
@@ -118,7 +120,8 @@ CURRENCIES = {"ILS", "USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD"}  # ISO cod
 WITH_SECURITY = {"buy", "sell", "transfer_in", "transfer_out"}
 
 # A property's rows: what each is, and the type it counts as. Costs are running costs; what is put
-# into the property is a deposit, so no cost (docs/plan/05-parsers/07-manual-history.md).
+# into the property is a deposit, so no cost, and neither is tax on the rent
+# (docs/plan/05-parsers/07-manual-history.md).
 PROPERTY_COLUMNS = ["date", "action", "through", "currency", "amount", "source", "note"]
 PROPERTY_ACTIONS = {
     PropertyItem.RENT: TransactionType.DIVIDEND,
@@ -126,6 +129,8 @@ PROPERTY_ACTIONS = {
     PropertyItem.REPAIR: TransactionType.FEE_OTHER,
     PropertyItem.INSURANCE: TransactionType.FEE_OTHER,
     PropertyItem.PROPERTY_TAX: TransactionType.FEE_OTHER,
+    PropertyItem.INCOME_TAX: TransactionType.TAX,
+    PropertyItem.INCOME_TAX_REFUND: TransactionType.TAX_REFUND,
     PropertyItem.ACCOUNTING: TransactionType.FEE_OTHER,
     PropertyItem.OTHER_COST: TransactionType.FEE_OTHER,
     PropertyItem.IMPROVEMENT: TransactionType.CASH_DEPOSIT,
@@ -134,6 +139,7 @@ PROPERTY_ACTIONS = {
     PropertyItem.WITHDRAWAL: TransactionType.CASH_WITHDRAWAL,
     PropertyItem.DEPOSIT: TransactionType.CASH_DEPOSIT,
 }
+COMES_IN = {PropertyItem.RENT, PropertyItem.INCOME_TAX_REFUND}  # beside what is put in
 OWNER, MANAGER = "owner", "manager"
 MORTGAGE = "mortgage"  # a payment of the price its loan paid (#397)
 # Those that can go only one way: the buyer pays the costs of buying, and a withdrawal or a deposit
@@ -416,7 +422,7 @@ def property_row(index: int, cells: dict[str, str]) -> ParsedTransaction:
     kind = PROPERTY_ACTIONS[item]
     if item is PropertyItem.IMPROVEMENT and not direct:
         kind = TransactionType.INTERNAL_TRANSFER  # the manager's cash became a part of the property
-    into = item is PropertyItem.RENT or kind is TransactionType.CASH_DEPOSIT
+    into = item in COMES_IN or kind is TransactionType.CASH_DEPOSIT
     signed = amount if into else -amount
     said = [text for text in (cells.get("note"), cells.get("source")) if text]
     return ParsedTransaction(

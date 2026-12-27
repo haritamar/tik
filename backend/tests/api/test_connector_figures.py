@@ -60,12 +60,13 @@ from tik.demo.build import build_demo
 
 from ..analytics.helpers import flat_cpi
 from ..analytics.test_known import World
-from ..test_income_tax import REFUND, TAX, pay
+from ..test_property_rows import rows_file
 from .connector import Assistant, challenge
 from .connector_portfolio import brokerage
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
 from .test_connector_reading import made, result
+from .test_imports import commit, staged, upload
 from .test_people import MANAGER
 
 # Access control; on Postgres the figures are stored, and checked against fresh ones.
@@ -1024,12 +1025,18 @@ def test_income_tax_on_rent_is_tax_in_every_view(a: Assistant) -> None:
             out.append(whole["mwr"]["rate"])
         return out
 
+    def enter(*rows: str) -> None:
+        file = rows_file(*rows, home="Flat")
+        imp = staged(upload(client, **{"flat.csv": file})["flat.csv"])
+        assert commit(client, imp["id"]).status_code == 200
+
     assert rates() == pytest.approx([0, 0, 0], abs=1e-9)
-    pay(client, home, TAX, "2024-01-01", 40000, portfolio=portfolio)
+    tax = "01/01/2024,income_tax,owner,ILS,40000,,"
+    enter(tax)
     net, pre_tax, before_fees = rates()
     assert net < -0.01 and before_fees == pytest.approx(net)
     assert pre_tax == pytest.approx(0, abs=1e-9)
-    pay(client, home, REFUND, "2024-01-01", 40000, portfolio=portfolio)
+    enter(tax, "01/01/2024,income_tax_refund,owner,ILS,40000,,")
     assert rates() == pytest.approx([0, 0, 0], abs=1e-9)
     data, _ = result(a, "list_transactions", account_id=home, property_items=["income_tax"])
     assert [r["property_item"] for r in data["transactions"]] == ["income_tax"]

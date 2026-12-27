@@ -49,8 +49,13 @@ PROPERTY_ROW_ACTIONS = {
     PropertyItem.MANAGEMENT_FEE: "a property manager's fee",
     PropertyItem.REPAIR: "a repair or upkeep, which keeps the property as it was: a running cost",
     PropertyItem.INSURANCE: "its insurance",
-    PropertyItem.PROPERTY_TAX: "municipal tax (arnona) or another tax on it",
-    PropertyItem.ACCOUNTING: "bookkeeping, or a tax return about it",
+    PropertyItem.PROPERTY_TAX: "municipal (arnona) or county tax on the property itself, never "
+    "tax on income: a running cost",
+    PropertyItem.INCOME_TAX: "income tax on its rent, on the day it was paid: a tax, and no "
+    "running cost",
+    PropertyItem.INCOME_TAX_REFUND: "income tax on its rent that was given back, on the day it was "
+    "received",
+    PropertyItem.ACCOUNTING: "bookkeeping, or the fee for preparing a tax return about it",
     PropertyItem.OTHER_COST: "any other running cost, such as a building committee's",
     PropertyItem.IMPROVEMENT: "a renovation or an addition: money put into the property, which "
     "raises its value by the same amount",
@@ -147,7 +152,8 @@ TEXTS: dict[About, Instructions] = {
             "Whether a row looks like a movement tik already has: the same direction, currency "
             "and amount, at most 10 days apart. The person says whether it is the same one.",
             "That a total the document states is what its rows come to.",
-            "A property's rent and costs have actions of their own: read property_rows for them.",
+            "A property's rent, its costs and the income tax on its rent have actions of their "
+            "own: read property_rows for them.",
         ],
         how="Send them with stage_rows. They wait on Data in tik, where the person sees each row "
         "beside its source, answers what tik asks, can leave rows out, and saves them. They can't "
@@ -271,6 +277,9 @@ TEXTS: dict[About, Instructions] = {
             "Insurance: the premium that was paid, on the day it was paid, not the sum insured. "
             "One paid in instalments is a row for each payment.",
             "Accounting: the bill for this property's books or tax return.",
+            "Income tax on the rent: one row for each payment, with the tax year and the country "
+            "in `note`, such as: 2025, Israel. Tax that a manager withheld goes through manager, "
+            "beside the whole rent.",
             "Repairs: what was paid, on the day of the payment (the bill's day when that isn't "
             "known, and say so in `note`), with VAT.",
             "All of the costs of buying in one batch, and all payments of the price in one: they "
@@ -288,6 +297,8 @@ TEXTS: dict[About, Instructions] = {
             "Whether a work on the property kept it as it was (repair) or put money into it "
             "(improvement), when it isn't plain. The two have opposite effects on the return. If "
             "it stays unclear, name `action` in `unclear`: the row then can't be saved.",
+            "How much of an income tax payment or refund is for this property's rent, when it also "
+            "covers other income or another property. Never split it yourself.",
             "Any figure or day that is unclear, before you send it.",
         ],
         checks=[
@@ -297,10 +308,11 @@ TEXTS: dict[About, Instructions] = {
             "(in the return since the start, on the day they were paid).",
             "That every amount is in the property's own currency. Never convert one yourself.",
             "Whether a row looks like a movement tik already has: money the same way, in the same "
-            "amount, at most 10 days apart, or 45 for what doesn't come every month (a repair, an "
-            "insurance, a tax), as a bill and a manager's statement can both have it. The person "
-            "says whether it is the same one. A manager's fee is never asked about, so don't send "
-            "a statement's rows twice.",
+            "amount, at most 10 days apart, or 45 for what seldom comes every month (a repair, an "
+            "improvement, property tax, income tax or its refund, accounting, a deposit, the costs "
+            "and payments of buying), as a bill and a manager's statement can both have it. The "
+            "person says whether it is the same one. Rent, a manager's fee and payout, insurance "
+            "and other costs keep the 10 days, so don't send a statement's rows twice.",
             "That a total the document states is what its rows come to. Money in, money out and "
             "cash are of what a manager holds, so for a bill send no total or its action's.",
             "That more doesn't leave a manager's cash than came in, and that the payments of the "
@@ -540,7 +552,8 @@ def get_instructions(
             "accounts: an account that no report makes. "
             "properties: a new property, or its address, size, use, mortgage and house-price "
             "index. "
-            "property_rows: a property's rent, costs and managers' statements. "
+            "property_rows: a property's rent, the income tax on it, costs and managers' "
+            "statements. "
             "property_values: what a property was worth on a day, or a saved value that is wrong. "
             "comparable_sales: what "
             "similar homes near it sold for. mortgage: a bank's yearly statement or monthly "

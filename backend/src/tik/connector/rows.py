@@ -77,8 +77,9 @@ Action = Literal[
     "buy", "sell", "deposit", "withdrawal", "transfer_in", "transfer_out", "dividend", "interest",
     "fee", "tax", "conversion_out", "conversion_in",
     # A property's, with deposit and withdrawal above.
-    "rent", "management_fee", "repair", "insurance", "property_tax", "accounting", "other_cost",
-    "improvement", "purchase_costs", "purchase_payment",
+    "rent", "management_fee", "repair", "insurance", "property_tax", "income_tax",
+    "income_tax_refund", "accounting", "other_cost", "improvement", "purchase_costs",
+    "purchase_payment",
 ]  # fmt: skip
 Currency = Literal["ILS", "USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD"]
 Unclear = Literal[
