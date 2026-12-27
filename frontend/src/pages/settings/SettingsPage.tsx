@@ -586,7 +586,9 @@ function BeforeRebuild() {
   const { t } = useTranslation();
   const notes = useRebuildNotes();
   if (notes.isError) return <ErrorState retry={() => void notes.refetch()} />;
-  if (!notes.data || notes.data.length === 0) return null;
+  // Said to be on its way: the button works meanwhile, and the list may take a while.
+  if (notes.isPending) return <CardSkeleton lines={1} />;
+  if (notes.data.length === 0) return null;
   return (
     <Stack component="section" gap={8} aria-labelledby="settings-rebuild-before">
       <SectionTitle

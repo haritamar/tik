@@ -97,3 +97,57 @@ test("settings: display, an account's edits and the app's own settings", async (
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("settings: what the rebuild says before it is pressed, to an admin", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "en-light", "writes once per run");
+  const s = en.settings.rebuild;
+  const created = await page.request.post("/api/portfolios", {
+    headers: CSRF,
+    data: { name: portfolioName("rebuild", info), locale: "en" },
+  });
+  const portfolio = (await created.json()) as { id: number };
+  await page.route("**/api/me", (route) =>
+    route.fulfill({
+      json: {
+        id: 1,
+        email: "local@tik.invalid",
+        name: "local",
+        locale: "en",
+        is_local: true,
+        is_admin: true,
+      },
+    }),
+  );
+  await page.addInitScript((id) => {
+    localStorage.setItem("tik-portfolio", id);
+    localStorage.setItem("tik-language", "en");
+  }, String(portfolio.id));
+  await page.goto("/#/settings");
+
+  // This server's database is a SQLite file, so a backup is promised, and a portfolio with no
+  // files has nothing to look at first.
+  const card = page.getByRole("region", { name: s.title });
+  await expect(card.getByText(s.noteBackup)).toBeVisible();
+  await expect(card.getByLabel(en.app.loading)).toHaveCount(0);
+  await expect(card.getByText(s.before, { exact: true })).toHaveCount(0);
+
+  // With something to look at, it is there before the button is pressed.
+  await page.route("**/api/health/rebuild", (route) =>
+    route.fulfill({
+      json: [
+        {
+          level: "warning",
+          code: "raw_file_missing",
+          params: { file: "march.xlsx", account: "Broker" },
+          text: "x",
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  const notes = card.getByRole("region", { name: s.before });
+  await expect(notes).toContainText("march.xlsx (Broker) is missing");
+  await expect(card.getByRole("button", { name: s.button })).toBeEnabled();
+});

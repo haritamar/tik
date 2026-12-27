@@ -23,6 +23,8 @@ interface State {
   fail: Set<string>;
   /** While set, account changes wait for it: a save in flight. */
   hold: Promise<void> | null;
+  /** While set, the notes before a rebuild wait for it. */
+  holdNotes: Promise<void> | null;
   isLocal: boolean;
   /** What the rebuild job answers when polled (a started one is "pending" first). */
   rebuildJob: Record<string, unknown> | null;
@@ -113,6 +115,7 @@ function serve() {
         state.accounts = state.accounts.map((a) => (a.id === id ? patched(a, body) : a));
         return json(state.accounts.find((a) => a.id === id));
       }
+      if (path === "/api/health/rebuild" && state.holdNotes) await state.holdNotes;
       const routes: Record<string, unknown> = {
         "/api/portfolios": state.portfolios,
         "/api/me": me(),
@@ -257,6 +260,7 @@ beforeEach(() => {
     locale: "en",
     fail: new Set(),
     hold: null,
+    holdNotes: null,
     isLocal: true,
     rebuildJob: null,
     started: 0,
@@ -612,6 +616,22 @@ describe("Settings", () => {
       ];
       fireEvent.click(retry);
       expect(await screen.findByText("English fallback")).toBeInTheDocument();
+    });
+
+    it("shows that the notes are on their way, without blocking the button", async () => {
+      let release = () => {};
+      state.holdNotes = new Promise((resolve) => {
+        release = resolve;
+      });
+      renderPage();
+      const card = await screen.findByRole("region", { name: r.title });
+      expect(within(card).getByLabelText(en.app.loading)).toBeInTheDocument();
+      expect(within(card).getByRole("button", { name: r.button })).toBeEnabled();
+      release();
+      await waitFor(() => {
+        expect(within(card).queryByLabelText(en.app.loading)).toBeNull();
+      });
+      expect(within(card).queryByText(r.before)).toBeNull();
     });
 
     it("promises a backup only where the rebuild takes one", async () => {
