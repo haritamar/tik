@@ -111,7 +111,8 @@ NAMES = "|".join((*FIELDS, *ISSUE_FIELDS, "Depends on"))  # the last one is opti
 FIELD = re.compile(rf"^[-*]\s+\*\*({NAMES}):\*\*", re.MULTILINE | re.IGNORECASE)
 # The same however it is written, to notice one that `FIELD` misses.
 ANY_FIELD = re.compile(
-    rf"^[ \t>*+-]*(?:\*\*(?:{NAMES})\b|Needs the maintainer\W*:)", re.MULTILINE | re.IGNORECASE
+    rf"^[ \t>*+-]*(?:\*\*(?:{NAMES})(?::\*\*|\*\*\s*:)|Needs the maintainer\W*:)",
+    re.MULTILINE | re.IGNORECASE,
 )
 PATH = re.compile(r"[\w.@-][\w.@/-]*")
 MENTION = re.compile(r"(?<![\w/])#(\d+)\b")  # not `old#12` nor `owner/repo#12`
@@ -861,6 +862,10 @@ def guarded(text: str, paths: list[str]) -> list[str]:
             named.append(rf"(?<![\w-]){re.escape(last)}(?![\w-])")
         elif name.startswith(".agents/skills/"):
             named.append(rf"skills/{re.escape(last)}(?![\w-])|`{re.escape(last)}`")
+        if name == ".github":  # a workflow is often called by its file's name
+            files = [p.name.lower() for p in (orc.REPO / name).rglob("*.yml")]
+            named += [rf"(?<![\w-]){re.escape(n)}(?![\w-])" for n in files]
+            named.append(r"(?<![\w-])workflows/")
         if re.search("|".join(named), said) or any(
             f == "./" or f"{name}/".startswith(f) for f in folders
         ):
@@ -869,8 +874,9 @@ def guarded(text: str, paths: list[str]) -> list[str]:
 
 
 def in_checkout(path: str) -> bool:
-    """Whether a path is one of this repository's, or a new file in one of its folders."""
-    return (orc.REPO / path).exists() or ("/" in path and (orc.REPO / path).parent.is_dir())
+    """Whether a path is one of this repository's, or a new one under one of its folders."""
+    folders = list(Path(path).parents)[:-1]  # all but the root, which holds any bare name
+    return (orc.REPO / path).exists() or any((orc.REPO / folder).is_dir() for folder in folders)
 
 
 def before_question(text: str) -> str:
@@ -902,7 +908,7 @@ def proposals(text: str) -> list[Proposal]:
 def misplaced(text: str, found: list[Proposal]) -> list[str]:
     """Proposals, or parts of one, that `proposals` didn't take: they would be lost silently."""
     reasons = []
-    headings = re.findall(r"^\s*#+\s.*\bproposal\b", text, re.MULTILINE | re.IGNORECASE)
+    headings = re.findall(r"^\s*#+\s*Proposal\b", text, re.MULTILINE | re.IGNORECASE)
     if len(headings) > PROPOSALS:
         reasons.append(f"{len(headings)} proposals: at most {PROPOSALS}")
     if len(found) != len(headings) or len({p.number for p in found}) != len(headings):

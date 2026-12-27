@@ -1009,7 +1009,8 @@ def test_post_needs_fresh_numbers(saved: Path, tmp_path: Path) -> None:
         (QUIET.replace("- **Change:**", "Also this.\n- **Change:**"), "before its first field"),
         # Nothing is lost silently: a proposal under another heading, or cut off by one.
         (QUIET.replace("### Proposal 2:", "### 2."), "no heading"),
-        (QUIET.replace("### Proposal 2:", "### Second proposal:"), "a proposal's heading"),
+        (QUIET.replace("### Proposal 2:", "### Second proposal:"), "no heading"),
+        (INTRO + proposal(1, NO).replace("### Proposal 1:", "### First proposal:"), "outside one"),
         (INTRO + proposal(1, NO).replace("### Proposal 1:", "### 1."), "field outside one"),
         (INTRO + proposal(1, NO).replace("### Proposal 1:", "**Proposal 1:**"), "field outside"),
         (INTRO + "### 1. x\n\n**Change**: y\n\nNeeds the maintainer: yes, z\n", "field outside"),
@@ -1053,6 +1054,8 @@ def test_post_refuses(
         ({"change": "shorten the review-pr skill."}, ".agents/skills/review-pr"),
         ({"change": "shorten review-pr/SKILL.md."}, ".agents/skills/review-pr"),
         ({"change": "shorten the `retro` skill."}, ".agents/skills/retro"),
+        ({"change": "skip e2e in ci.yml."}, ".github"),
+        ({"change": "a new workflows/x.yml."}, ".github"),
         ({"change": "less in check_privacy.py."}, "scripts/check_privacy.py"),
         ({"touches": "`backend//src/tik/cli.py`"}, "backend/src"),
         ({"touches": "`scripts/unstick.py`"}, "scripts/unstick.py"),
@@ -1065,6 +1068,15 @@ def test_a_guarded_file_needs_the_maintainer(changed: dict[str, str], named: str
     assert "not needing the maintainer" in reason
     yes = changed | {"needs": "yes, because of that file"}
     assert retro.refuse(INTRO + proposal(1, **yes) + BLOCK, "acme/tik", ()) == []
+
+
+def test_ordinary_texts_are_not_refused() -> None:
+    text = (
+        "## What happened to the last retro's proposal\n\n- **Change 1** (#540): it moved.\n"
+        "- **Evidence** is thin.\n\n"
+    )
+    new_skill = proposal(1, NO, touches="`.agents/skills/new-skill/SKILL.md`")
+    assert retro.refuse(text + new_skill, "acme/tik", ()) == []
 
 
 def test_files_that_hold_other_things_too_are_not_guarded() -> None:
