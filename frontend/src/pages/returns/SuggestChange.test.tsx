@@ -207,6 +207,32 @@ describe("suggesting a change to a security", () => {
   });
 
   it.each([
+    ["kind", "bond", en.data.funds.isBond],
+    ["no_ticker", "yes", en.data.funds.noTicker],
+  ] as const)(
+    "sends the ticker question's answer %s with no value to pick",
+    async (field, value, text) => {
+      const options = found as Suggestions;
+      found = {
+        ...options,
+        fields: [...options.fields, "kind", "no_ticker"],
+        choices: { ...options.choices, kind: ["bond"], no_ticker: ["yes"] },
+      };
+      await open();
+      expect(within(screen.getByLabelText(s.fieldLabel)).getByText(text)).toHaveValue(field);
+      pick(field);
+      expect(screen.getAllByRole("combobox")).toHaveLength(1);
+      type(s.linkLabel, PAGE);
+      send();
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      expect(sent[0]).toMatchObject({ field, value, day: null, unit: null });
+    },
+  );
+
+  it.each([
+    ["ticker_not_asked", s.errors.ticker_not_asked],
     ["too_many_open", s.errors.too_many_open],
     ["bad_split", en.security.errors.bad_split],
     ["not_a_fund", en.fund.errors.not_a_fund],

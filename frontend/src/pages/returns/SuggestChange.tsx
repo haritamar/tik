@@ -32,6 +32,11 @@ const EARLIEST = "1970-01-01";
 const NUMBER = /^[-+]?\d+(\.\d+)?$/;
 const ON_A_DAY: readonly FactField[] = ["price", "split"];
 const PERCENTS: readonly FactField[] = ["fee", "equity", "fx", "bonds"];
+/** The ticker question's other answers (#492): each says it all, so there is no value to pick. */
+const ANSWERS: Partial<Record<FactField, "data.funds.isBond" | "data.funds.noTicker">> = {
+  kind: "data.funds.isBond",
+  no_ticker: "data.funds.noTicker",
+};
 const REASON_MAX = 500;
 const GONE = ["suggestion_not_waiting", "suggestion_not_found"];
 
@@ -98,7 +103,8 @@ function SuggestForm({
     send.reset();
   };
 
-  const text = value.trim();
+  const isAnswer = ANSWERS[field] !== undefined;
+  const text = isAnswer ? (options.choices[field]?.[0] ?? "") : value.trim();
   const onDay = ON_A_DAY.includes(field);
   const isNumber = onDay || PERCENTS.includes(field);
   const badValue = isNumber ? !NUMBER.test(text) : text === "";
@@ -146,7 +152,10 @@ function SuggestForm({
         <NativeSelect
           label={t("suggestions.fieldLabel")}
           value={field}
-          data={options.fields.map((f) => ({ value: f, label: t(`suggestions.fields.${f}`) }))}
+          data={options.fields.map((f) => ({
+            value: f,
+            label: t(ANSWERS[f] ?? `suggestions.fields.${f}`),
+          }))}
           onChange={(e) => {
             setField(e.currentTarget.value as FactField);
             setValue("");
@@ -168,7 +177,7 @@ function SuggestForm({
             }}
           />
         )}
-        {choices.length > 0 ? (
+        {isAnswer ? null : choices.length > 0 ? (
           <NativeSelect
             label={label}
             value={value}

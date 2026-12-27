@@ -3811,6 +3811,8 @@
       "bad_link": "The link must start with https:// and lead to a public website.",
       "bad_reason": "The reason can have up to 500 characters.",
       "unknown_manager": "Pick a manager from the list.",
+      "ticker_not_asked": "tik isn't asking for this security's ticker any more, so there is nothing to answer.",
+      "bad_kind": "Here you can only suggest that the security is a bond.",
       "no_currency": "The security's currency isn't known yet, so it can't have a price.",
       "day_not_needed": "This portfolio didn't hold the security on that day, so it needs no price for it.",
       "already_known": "tik already has this value.",
