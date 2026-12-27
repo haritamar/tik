@@ -92,6 +92,34 @@ def test_xlsx_dates_and_phonetic_runs() -> None:
     assert sheet.rows == [["2025-01-05", "מניה"]]
 
 
+def test_xlsx_reads_rows_cells_and_runs_only_where_the_format_puts_them() -> None:
+    inner = '<row r="5"><c r="A5"><v>5</v></c></row>'
+    sheet_xml = (
+        f'<row r="1">{inner}<c r="A1"><v>1</v><c r="B1"><v>2</v></c></c>'
+        '<extLst><c r="C1"><v>3</v></c></extLst>'
+        '<c r="D1" t="inlineStr"><is><r><t>in</t><r><t>no</t></r></r><r><t>line</t></r></is></c>'
+        "</row>"
+    )
+    (sheet,) = read_xlsx(xlsx(sheet_xml))
+    assert sheet.rows == [[D(1), None, None, "inline"]]
+
+    strings = xlsx('<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>', [])
+    out = io.BytesIO()
+    with zipfile.ZipFile(strings) as src, zipfile.ZipFile(out, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "xl/sharedStrings.xml":
+                nested = "<si><t>nested</t></si>"
+                data = (
+                    f"<sst {NS}><si><t>one</t>{nested}</si><extLst>{nested}</extLst>"
+                    "<si><r><t>t</t></r><r><t>wo</t></r></si></sst>"
+                ).encode()
+            dst.writestr(name, data)
+    out.seek(0)
+    (sheet,) = read_xlsx(out)
+    assert sheet.rows == [["one", "two"]]
+
+
 def test_xlsx_without_rels_and_empty() -> None:
     (sheet,) = read_xlsx(xlsx("", rels=False))
     assert sheet == Sheet("S", [])

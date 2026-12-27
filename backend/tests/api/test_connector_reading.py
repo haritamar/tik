@@ -877,8 +877,29 @@ def test_numbers_are_hidden_in_names() -> None:
         assert hide_parts(name, numbers) == name
     assert hide_parts("Savings 12", ["12"]) == f"Savings {HIDDEN}"
     assert hide_parts("Savings 5", ["5x"]) == "Savings 5"
+    assert hide_parts("Flat", ["-", ""]) == "Flat"  # nothing of a number to look for
     assert hide_long_numbers("to 12-345 on 03/05") == f"to {HIDDEN} on {HIDDEN}"
     assert hide_long_numbers("rate 4.5% of 100") == "rate 4.5% of 100"
+
+
+def test_a_number_with_letters_is_hidden_however_it_is_written() -> None:
+    for number in ("AB1C2D3", "AB-1C/2D3"):
+        for written in ("AB1C2D3", "ab1c2d3", "AB1C-2D3", "AB 1C 2D 3", "A.B.1.C.2.D.3",
+                        "AB_1C_2D3", "AB1C - 2D3", "AB\u20111C\u20132D3", "AB-1C/2D3"):  # fmt: skip
+            assert hide_parts(f"Flat {written} rent", [number]) == f"Flat {HIDDEN} rent", written
+        for other in ("Flat AB1C", "Flat 1C-2D", "Flat AB1C2E3", "Flat AB1C and 2D3"):
+            assert hide_parts(other, [number]) == other
+
+
+def test_a_run_of_digits_is_hidden_whole_around_a_number() -> None:
+    for name, numbers in (
+        ("Loan 456 123-456", ["123456"]),
+        ("Loan 991-234-567", ["9912345678", "2345"]),
+        ("Loan 123-456-789", ["123456", "456789"]),
+        ("Loan AB-123456-789", ["AB123456"]),
+        ("Loan 789-123456-AB", ["123456AB"]),
+    ):
+        assert hide_parts(name, numbers) == f"Loan {HIDDEN}", name
 
 
 def test_the_instructions(a: Assistant) -> None:

@@ -18,7 +18,8 @@ from tik.db.models import Account, LoanNotice, LoanYear, Security
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
 _DAY = re.compile(r"(\b\d\d/\d\d/\d{4}\b)")
-_DIGITS = re.compile(r"\d(?:[\W_]{0,5}\d)*")  # with what people write between them
+_BETWEEN = r"[\W_]{0,5}"  # what people write between the characters of a number
+_DIGITS = re.compile(rf"\d(?:{_BETWEEN}\d)*")
 
 # Said with every answer that repeats a name or a word of a report.
 DATA_NOT_INSTRUCTIONS = (
@@ -50,10 +51,22 @@ def _digits(text: str) -> str:
     return "".join(c for c in text if c.isdigit())
 
 
+def _spaced(number: str) -> str:
+    """A number with other separators, or none, between its characters. Digits that go on from
+    its own at either end are taken too: cut off from them, they would no longer be found."""
+    characters = [c for c in number if c.isalnum()]
+    before = rf"(?:\d{_BETWEEN})*" if characters[0].isdigit() else ""
+    after = rf"(?:{_BETWEEN}\d)*" if characters[-1].isdigit() else ""
+    return before + _BETWEEN.join(map(re.escape, characters)) + after
+
+
 def hide_parts(text: str, numbers: list[str]) -> str:
     """`text` without the account numbers in it, nor `PART` digits in a row of one."""
-    for number in numbers:
+    for number in filter(None, numbers):
         text = re.sub(re.escape(number), HIDDEN, text, flags=re.IGNORECASE)
+    for number in numbers:
+        if any(c.isalpha() for c in number):  # one of digits only is found by its runs, below
+            text = re.sub(_spaced(number), HIDDEN, text, flags=re.IGNORECASE)
     parts = set()
     for number in numbers:
         digits = _digits(number)
