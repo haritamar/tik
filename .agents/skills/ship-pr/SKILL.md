@@ -61,8 +61,9 @@ issues that don't overlap side by side. A folder blocks everything under it: nam
 only when the change spans it or adds files with names not known yet (`check`, below, refuses the
 widest). Plan, locale and generated files (`docs/plan/`, `docs/PLAN.md`, `he.json`, `en.json`,
 `openapi.json`, `schema.d.ts`) are optional and never block. Nor do, by these full paths only,
-`backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py` and `backend/alembic/versions/`
-(what a migration names).
+`backend/src/tik/db/models.py`, `backend/src/tik/api/schemas.py`, `backend/alembic/versions/`
+(what a migration names), `backend/src/tik/connector/instructions.py`,
+`backend/src/tik/connector/tools.py` and `backend/tests/api/test_connector_coverage.py`.
 "Depends on" lists only the issues that must merge first, else `Nothing.`; anything
 softer ("coordinate with #N", "after #N would be nicer") goes under "Pointers". After
 `gh issue create`, run `python3 scripts/orchestrate.py check N`: it exits 1 with what has to
@@ -315,7 +316,10 @@ first only when `main` gained something this branch depends on or collides with:
 - a migration, or a new enum value (each needs its own place in the migration chain);
 - changes to the generated files (`openapi.json`, `schema.d.ts`, the synthetic fixtures);
 - changes to the same modules, the same locale keys, or a shared list this branch also extends
-  (a router include, note codes, the parser vocabularies);
+  (a router include, note codes, the parser vocabularies, and the connector's
+  `backend/src/tik/connector/instructions.py`, `backend/src/tik/connector/tools.py` and
+  `backend/tests/api/test_connector_coverage.py`: issues that share these run side by side, and git
+  can merge two branches' entries cleanly while the coverage test fails);
 - a rename or removal of something this branch's new code uses (a function, a type, an API
   field): git sees no conflict and the branch's CI is green, but `main` would break.
 
