@@ -12,9 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tik.api.main import create_app
+from tik.api.main import _refresh_at_start, create_app
+from tik.config import Settings
 from tik.db.enums import JobKind, JobStatus, TransactionType
 from tik.db.models import Job, Portfolio
+from tik.db.session import Database
 from tik.marketdata.refresh import RefreshReport
 from tik.notes import Note
 
@@ -508,12 +510,75 @@ def test_the_app_refreshes_at_start_when_its_settings_say_so(
     assert [(j["kind"], j["status"]) for j in jobs] == [("marketdata_refresh", "succeeded")]
 
 
+def test_the_refresh_at_start_starts_the_import_worker_unless_the_app_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """New rates mark waiting previews due (#577)."""
+    from dataclasses import replace
+
+    from tik.config import get_settings
+
+    kicked: list[bool] = []
+    monkeypatch.setattr("tik.api.routes.marketdata.refresh", fake_refresh(RefreshReport()))
+    monkeypatch.setattr("tik.api.import_queue.kick_if_work", lambda *_: kicked.append(True))
+    app = create_app(settings=replace(get_settings(), auto_refresh=True))
+    with TestClient(app) as c:
+        c.app.state.refresh_thread.join(timeout=30)  # type: ignore[attr-defined]
+        assert kicked == [True]
+        with database(c).sessions() as session:
+            session.query(Job).delete()
+            session.commit()
+        app.state.stopping = True
+        _refresh_at_start(app)
+        with database(c).sessions() as session:
+            assert session.query(Job).count() == 1
+    assert kicked == [True]
+
+
+def test_shutdown_stops_a_worker_the_refresh_started_as_the_app_began_to_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from dataclasses import replace
+
+    from tik.api import import_queue
+    from tik.config import get_settings
+
+    asked = threading.Event()  # the refresh is over and asks for a worker
+    looked = threading.Event()  # the shutdown has collected the workers to stop
+    real_stop = import_queue.stop_threads
+    workers: list[threading.Thread] = []
+
+    def stop_threads() -> list[threading.Thread]:
+        found = real_stop()
+        looked.set()
+        return found
+
+    def run_queue(*_: object, stop: threading.Event) -> None:
+        stop.wait(30)
+
+    def kick(_tasks: object, db: Database, settings: Settings) -> None:
+        asked.set()
+        assert looked.wait(30)
+        workers.append(import_queue._start_thread(db, settings, 0))
+
+    monkeypatch.setattr(import_queue, "stop_threads", stop_threads)
+    monkeypatch.setattr(import_queue, "run_queue", run_queue)
+    monkeypatch.setattr(import_queue, "kick_if_work", kick)
+    monkeypatch.setattr("tik.api.routes.marketdata.refresh", fake_refresh(RefreshReport()))
+    app = create_app(settings=replace(get_settings(), auto_refresh=True))
+    with TestClient(app):
+        assert asked.wait(30)
+    [worker] = workers
+    assert not worker.is_alive() and app.state.database is None
+
+
 def test_a_failure_at_start_does_not_stop_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
     from dataclasses import replace
 
     from tik.config import get_settings
 
-    def broken(db: object) -> bool:
+    def broken(db: object, **_: object) -> bool:
         raise RuntimeError("no database")
 
     monkeypatch.setattr("tik.api.routes.marketdata.start_refresh_if_due", broken)

@@ -4,6 +4,7 @@ every figure converts them at the rate of the day they were paid. Every value is
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date
 from decimal import Decimal as D
 from typing import Any
 
@@ -12,9 +13,15 @@ from fastapi.testclient import TestClient
 
 from tik.api.main import create_app
 from tik.cli import main
+from tik.db.models import FxRate, Import
+from tik.marketdata.refresh import Quotes, RefreshReport, refresh
 
 from .api.test_imports import commit, staged, upload
 from .api.test_properties import add, get
+from .api.test_routes import database
+from .api.uploads import previews_made
+from .marketdata.test_fx import boi
+from .marketdata.test_refresh import EMPTY
 from .test_paid_before_purchase import notes, rates
 from .test_property_rows import get_rows, rows_file, save, value
 
@@ -207,3 +214,50 @@ def test_the_costs_that_replace_the_typed_ones_are_compared_in_dollars(client: T
     imp = staged(upload(client, **{"h.csv": rows_file(*paid, covers=COVERS)})["h.csv"])
     assert commit(client, imp["id"]).status_code == 200
     assert said() == {}  # a saved row states them already
+
+
+@pytest.mark.postgres
+def test_a_refresh_with_new_rates_brings_the_note_up_to_date(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's own refresh: the rates it stores mark the preview that lacked one, and the worker
+    it starts recomputes it. Other waiting files keep theirs."""
+    answer = [""]  # what the Bank of Israel says
+
+    def get_page(url: str) -> str:
+        return answer[0] if "boi" in url else EMPTY
+
+    def fake(session: Any, _today: date, retry_failed: bool = False) -> RefreshReport:
+        return refresh(session, date(2023, 1, 10), get_page, lambda *_: Quotes({}, "ILS"))
+
+    monkeypatch.setattr("tik.api.routes.marketdata.refresh", fake)
+    abroad(client, costs=[{"amount": "500"}])
+    _, said, waiting = notes(client, "01/01/2023,purchase_costs,,ILS,4000,,")
+    assert "property_costs_replaced_no_rate" in said
+    _, said, _ = notes(client, "01/02/2023,rent,owner,USD,70,,")
+    assert not any(code.startswith("property_costs") for code in said)
+    previews_made()
+
+    marked: list[set[int]] = []
+
+    def look(*_: object) -> None:
+        with database(client).sessions() as session:
+            marked.append({i.id for i in session.query(Import) if i.preview_due is not None})
+
+    with monkeypatch.context() as m:  # what is marked, before a worker takes it
+        m.setattr("tik.api.import_queue.kick_if_work", look)
+        answer[0] = boi()
+        assert client.post("/api/marketdata/refresh").status_code == 202
+        answer[0] = boi(("2023-01-01", "4"))
+        assert client.post("/api/marketdata/refresh").status_code == 202
+    assert marked == [set(), {waiting}]
+    with database(client).sessions() as session:
+        assert session.query(FxRate).count() == 1
+
+    # Nothing new is stored now, but the worker starts for what is still due.
+    assert client.post("/api/marketdata/refresh").status_code == 202
+    previews_made()
+    now = client.get(f"/api/imports/{waiting}").json()["preview"]
+    said = {n["code"]: n["params"] for n in now["warnings"]}
+    assert "property_costs_replaced_no_rate" not in said
+    assert D(said["property_costs_replaced"]["amount"]) == 1000

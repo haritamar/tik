@@ -96,7 +96,15 @@ for _area in (
 def _refresh_at_start(app: FastAPI) -> None:
     """Refresh market data if it is due, in the background; never fails the app."""
     try:
-        marketdata.start_refresh_if_due(deps.open_app_database(app))
+        db = deps.open_app_database(app)
+
+        def recompute() -> None:
+            """The previews that new rates marked due, unless the app is stopping: nothing would
+            stop that worker."""
+            if not app.state.stopping:
+                import_queue.kick_if_work(None, db, deps.app_settings(app))
+
+        marketdata.start_refresh_if_due(db, then=recompute)
     except Exception:  # no database yet, read-only, a locked file: the button still works
         log.warning("couldn't refresh market data at start", exc_info=True)
 
@@ -215,6 +223,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         threads.append(heartbeat.thread)
     for thread in threads:
         thread.join(timeout=THREAD_GRACE)
+    # A refresh that ended as the app began to stop may have started a worker after the look above.
+    late = [t for t in import_queue.stop_threads() if t not in threads]
+    for thread in late:
+        thread.join(timeout=THREAD_GRACE)
+    threads += late
     marketdata.set_beating(False)
     # A refresh or the queue's worker still running keeps its database (the process is ending; the
     # job ends as interrupted and the file it held goes back to the queue: locally at the next
