@@ -389,6 +389,22 @@ def test_a_green_pr_of_an_issue_that_is_out_of_reach(change: dict[str, Any]) -> 
     assert stuck(runner(gh)) == []
 
 
+def test_what_cannot_be_read_does_not_hide_the_rest(capsys: pytest.CaptureFixture[str]) -> None:
+    gh = green(pull(70, "topic", body="Closes #999"), pull(71))
+    gh.fail.add(f"{R}/issues/999")
+    made = runner(gh)
+    assert stuck(made) == stuck(made) == [7]
+    assert capsys.readouterr().out.count("#70: can't tell") == 1
+
+
+def test_waiting_for_a_running_worker_does_not_count() -> None:
+    made = runner(FakeGh())
+    made.free, made.workers = 1, {3: None}
+    plan = orc.Plan(skipped=[(waiting(7), "waits for #3"), (waiting(8), "waits for #4")])
+    pass_time(made, plan, 5)
+    assert made.passed[7] == timedelta() and made.passed[8] > 30 * MINUTE
+
+
 def test_the_most_urgent_goes_first() -> None:
     gh = FakeGh(issue(7, orc.ASK), issue(8, orc.ASK, orc.HIGH))
     gh.comments = {7: [said(HANDED)], 8: [said(HANDED)]}
@@ -497,10 +513,8 @@ def test_an_issue_put_back_can_start_in_the_same_run() -> None:
 @pytest.mark.parametrize(
     ("sessions", "says"),
     [
-        ([], "did not start"),
         ([session("stuck-7", 46 * MINUTE)], "over 45 minutes"),
         ([session("stuck-7", live=False, pid=None)], "it ended"),
-        ([session("stuck-6", 5 * HOUR, live=False)], "did not start"),
     ],
 )
 def test_a_session_without_a_result_leaves_the_issue_to_the_maintainer(
@@ -512,6 +526,70 @@ def test_a_session_without_a_result_leaves_the_issue_to_the_maintainer(
     assert made.looking is None and gh.labels(7) == {orc.ASK}
     assert orc.attempt(gh.comments[7]) == "ended" and says in gh.last(7)
     assert stuck(made) == []
+
+
+@pytest.mark.parametrize("label", [orc.READY, orc.ASK])
+@pytest.mark.parametrize("sessions", [[], [session("stuck-6", 5 * HOUR, live=False)]])
+def test_a_session_that_never_started_leaves_the_labels(
+    sessions: list[dict[str, Any]], label: str
+) -> None:
+    gh = looked()
+    gh.issues[7]["labels"] = [{"name": label}]
+    made = followed(gh, *sessions)
+    assert made.looking is None and gh.labels(7) == {label}
+    assert orc.attempt(gh.comments[7]) == "ended" and "did not start" in gh.last(7)
+
+
+def test_the_usage_limit_stops_a_look_without_blaming_the_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    gh = looked()
+    gh.issues[7]["labels"] = [{"name": orc.READY}]
+    listed = session("stuck-7", live=False, sessionId="full")
+    folder = tmp_path / "projects" / orc.folder_name(orc.REPO)
+    folder.mkdir(parents=True)
+    resets = int((datetime.now(UTC) + HOUR).timestamp())
+    error = {
+        "type": "assistant",
+        "timestamp": at(MINUTE),
+        "message": {"content": []},
+        "isApiErrorMessage": True,
+        "error": "rate_limit",
+        "quotaLimits": {"status": "rejected", "resetsAt": resets},
+    }
+    (folder / "full.jsonl").write_text(json.dumps(error) + "\n")
+    made = runner(gh, FakeClaude(listed))
+    made.looking = 7
+    assert made.look()
+    assert made.paused is not None
+    made.follow_look()
+    made.look_idle -= orc.GRACE
+    made.follow_look()
+    assert made.looking is None and gh.labels(7) == {orc.READY}
+    assert "usage limit stopped it" in gh.last(7) and orc.attempt(gh.comments[7]) == "ended"
+
+
+def test_an_issue_closed_during_its_look_gets_no_comment() -> None:
+    gh = looked()
+    gh.issues[7]["state"] = "closed"
+    made = followed(gh, session("stuck-7", live=False, pid=None))
+    assert made.looking is None and not gh.writes
+
+
+@pytest.mark.parametrize("label", [orc.READY, orc.ASK])
+def test_a_mark_left_with_no_session_is_settled_later(label: str) -> None:
+    gh = FakeGh(issue(7, label, updated_at=at()))
+    plan = orc.Plan(skipped=[(waiting(7), "waits for #3")] if label == orc.READY else [])
+    gh.comments[7] = [said(MARK, 30 * MINUTE)]
+    made = runner(gh)
+    made.passed = {7: 7 * HOUR}
+    assert made.find_stuck(plan) == [] and not gh.writes  # its session may still run
+    gh.comments[7] = [said(MARK, 2 * HOUR)]
+    assert made.find_stuck(plan) == []
+    assert orc.attempt(gh.comments[7]) == "ended" and gh.labels(7) == {label}
+    count = len(gh.comments[7])
+    assert made.find_stuck(plan) == [] and len(gh.comments[7]) == count
 
 
 def test_an_idle_session_has_time_to_be_written_to() -> None:
@@ -717,6 +795,14 @@ def test_sections_change_nothing_else() -> None:
     assert orc.attempt(gh.comments[7]) == "open"
 
 
+def test_correcting_the_sections_does_not_revive_a_dead_claim() -> None:
+    gh = FakeGh(issue(7, orc.READY, orc.CLAIMED))
+    gh.comments[7] = [said("Claimed: branch topic", 80 * HOUR), said(MARK)]
+    tool(gh).sections("scripts/b.py", None)
+    tool(gh).end("requeue", "Nobody is behind it.")
+    assert gh.labels(7) == {orc.READY}
+
+
 def test_missing_sections_are_added() -> None:
     made = unstick.replace_section("Intro.\n\n## Depends on\n#3\n", "Touches", "`a.py`")
     assert made == "Intro.\n\n## Touches\n`a.py`\n\n## Depends on\n#3\n"
@@ -732,6 +818,7 @@ def test_missing_sections_are_added() -> None:
         ("../elsewhere/a.py", None, "not a path"),
         ("/etc/hosts", None, "not a path"),
         ("backend/tests", None, "too wide"),
+        ("tik-other/a.py", None, "another repository"),
         (None, "after 12", "issue numbers"),
         (None, "12, 7", "depend on itself"),
         (None, None, "give"),

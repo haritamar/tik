@@ -95,8 +95,10 @@ HIGH, LOW = "priority:high", "priority:low"  # neither: normal
 QUESTION_MARK, ANSWER_MARK = "<!-- tik-question -->", "<!-- tik-answer -->"
 FIX_MARK = "<!-- tik-fixer -->"  # the first line of a fixer's comment: an attempt was made
 HANDED_MARK = "<!-- tik-handed-over -->"  # handed to the maintainer for a mechanical reason (#519)
+NO_LOOK = "its session did not start, or is gone"
 STUCK_MARK = "<!-- tik-stuck -->"  # a session looks into the issue: its one attempt
 STUCK_END = "<!-- tik-stuck-end -->"  # what that session found, which ends the attempt
+STUCK_NOTE = "<!-- tik-stuck-note -->"  # anything else that session does to the issue
 STUCK_LIMIT = timedelta(minutes=45)  # such a session's time limit
 PASSED_OVER = timedelta(
     hours=6
@@ -413,8 +415,12 @@ def last_activity(gh: Gh, number: int) -> datetime | None:
 
     comments = trusted_comments(gh, path)
     # A session looking into why it is stuck is no progress (#519).
-    looks = [c for c in comments if attempt([c]) is not None]
-    times += [stamp(said_at(c)) for c in comments if c not in looks]
+    looks = (STUCK_MARK, STUCK_NOTE, STUCK_END)
+    times += [
+        stamp(said_at(c))
+        for c in comments
+        if not any(marked(c.get("body") or "", mark) for mark in looks)
+    ]
     if recent():
         return max(times)
     # The label goes on just before the claim comment; only people with triage rights add it.
@@ -1051,6 +1057,7 @@ class Runner:
         self.retro_settled: str | None = None  # the last one that ended, already reported
         self.looking: int | None = None  # the issue a session looks into now (#519)
         self.look_idle: datetime | None = None  # when that session was first seen idle
+        self.looked_into: set[int] = set()  # issues whose one attempt has ended
         self.looks_settled: set[str] = set()  # such sessions that ended, already handled
         # How long each ready issue was passed over with a worker slot free, and when that was last
         # counted. Kept in a file (set by `main`), so a dry run and a restarted run know it.
@@ -1058,6 +1065,7 @@ class Runner:
         self.passed_at: datetime | None = None
         self.passed_file: Path | None = None
         self.given_up: list[Issue] = []  # ready, but not tried again in this run
+        self.unreadable: set[int] = set()  # issues and PRs GitHub can't show, already said
         self.free = 0  # worker slots the last plan left free
         # Of the issues waiting for the maintainer: when each last changed, and whether it is stuck.
         self.asking: dict[int, tuple[datetime | None, bool]] = {}
@@ -1689,13 +1697,19 @@ class Runner:
         if self.retro is not None:
             say(f"the retro keeps running ({self.command} attach {self.retro})")
         if self.looking is not None:
-            say(f"the session looking into #{self.looking} keeps running")
+            say(
+                f"#{self.looking} was being looked into: its session, if it started, keeps running"
+                f" (`{self.command} agents`)"
+            )
 
     def check_limit(self, sessions: list[Session]) -> None:
         """Note which workers Claude's usage limit stopped and until when nothing may start (#432).
         Read afresh from the transcripts at each look, so a restarted orchestrator knows it too:
         ended sessions stay listed."""
-        replies = {s.id: last_reply(s) for s in newest_by_issue(sessions).values()}
+        newest = list(newest_by_issue(sessions).values())
+        if look := newest_look(sessions):
+            newest.append(look[0])
+        replies = {s.id: last_reply(s) for s in newest}
         known = [reply for reply in replies.values() if reply is not None]
         self.limited = {i for i, reply in replies.items() if reply is not None and reply.resets}
         answered = max((reply.said for reply in known if reply.ordinary), default=None)
@@ -1970,8 +1984,7 @@ class Runner:
     # Stuck work (#519).
 
     def follow_look(self) -> None:
-        """Follow the session that looks into a stuck issue. One that ended without a result, ran
-        out of time or never started has its issue handed to the maintainer. Before planning, so
+        """Follow the session that looks into a stuck issue, and settle it once it ended. Before planning, so
         that no worker starts on the issue meanwhile; a failure here never holds up the others."""
         newest = newest_look(self.listed)
         if self.args.dry_run:
@@ -1979,7 +1992,7 @@ class Runner:
             return
         try:
             if self.looking is not None and (newest is None or newest[1] != self.looking):
-                self.end_look(self.looking, None, "it did not start, or its session is gone")
+                self.end_look(self.looking, None, NO_LOOK)
             elif newest is not None and newest[0].id not in self.looks_settled:
                 self.follow_session(*newest)
         except (OSError, subprocess.CalledProcessError) as error:
@@ -2012,17 +2025,29 @@ class Runner:
         self.end_look(number, session, how)
 
     def end_look(self, number: int, session: Session | None, how: str) -> None:
-        """Settle a look: say what it found, or hand its issue over when it left no result."""
+        """Settle a look: say what it found, or hand its issue over when it left no result. One
+        that never started, or that Claude's usage limit stopped, says nothing about the issue: its
+        labels stay as they are (as for a worker, #432)."""
         path = f"repos/{{owner}}/{{repo}}/issues/{number}"
         comments = trusted_comments(self.gh, path)
-        if attempt(comments) == "open":
-            where = ""
-            if session is not None:
-                where = f" Its conversation is session {session.id} on the maintainer's machine."
+        limited = session is not None and session.id in self.limited
+        if self.gh(path)["state"] == "closed":
+            say(f"#{number} was closed while it was looked into")
+        elif attempt(comments) == "open" and (session is None or limited):
+            how = "Claude's usage limit stopped it" if limited else how
+            self.gh(
+                f"{path}/comments",
+                "-f",
+                f"body={STUCK_END}\nNo session looked into this issue after all ({how}). Its labels"
+                " stay as they were, and it isn't tried again.",
+            )
+            say(f"\a#{number} was not looked into ({how}): its labels stay as they were")
+        elif attempt(comments) == "open":
+            assert session is not None
             self.hand_over(
                 number,
                 f"The session that looked into this issue left no result ({how})."
-                f"{where} To retry, remove `{ASK}` and label it `{READY}`"
+                f" Its conversation is session {session.id} on the maintainer's machine. To retry, remove `{ASK}` and label it `{READY}`"
                 " again.",
             )
             say(f"\athe look into #{number} left no result ({how}): it is the maintainer's")
@@ -2032,6 +2057,7 @@ class Runner:
             result = next((line for line in lines if line and line != STUCK_END), "see the issue")
             say(f"\alooked into #{number}: {result}")
         self.looking = self.look_idle = None
+        self.looked_into.add(number)
         if session is not None:
             self.looks_settled.add(session.id)
         self.failed.discard(number)  # back in the queue, it may start in this run
@@ -2070,16 +2096,19 @@ class Runner:
         ]
 
     def count_passed(self, plan: Plan) -> None:
-        """Add the time since the last pass to each issue passed over with a slot free."""
+        """Add the time since the last pass to each issue passed over with a slot free. Not while it
+        waits for an issue that a worker here is on: that moves, and the worker has a time limit."""
         now = datetime.now(UTC)
         self.load_passed()
         step = min(now - self.passed_at, PASS_GAP) if self.passed_at else timedelta()
         if self.free <= 0 or self.paused:
             step = timedelta()
-        self.passed = {
-            issue.number: self.passed.get(issue.number, timedelta()) + max(step, timedelta())
-            for issue, _ in self.passed_over(plan)
-        }
+        passed = {}
+        for issue, why in self.passed_over(plan):
+            moving = any(int(n) in self.workers for n in re.findall(r"#(\d+)", why))
+            more = timedelta() if moving else max(step, timedelta())
+            passed[issue.number] = self.passed.get(issue.number, timedelta()) + more
+        self.passed = passed
         self.passed_at = now
         if self.passed_file is not None:
             seconds = {str(n): took.total_seconds() for n, took in self.passed.items()}
@@ -2101,25 +2130,57 @@ class Runner:
 
     def find_stuck(self, plan: Plan) -> list[tuple[Issue, str]]:
         """The issues to look into, by priority, and what shows that each is stuck. Plain code, so
-        a pass that finds none costs nothing. Never one looked into before."""
+        a pass that finds none costs nothing. Never one looked into before. One that can't be read
+        doesn't hold up the others."""
         found: dict[int, tuple[Issue, str]] = {}
         for issue in fetch_issues(self.gh, ASK):
-            if self.handed_over(issue):
-                why = "it was handed to the maintainer for a mechanical reason, in its last comment"
-                found[issue.number] = (issue, why)
+            with self.skip_unreadable(issue.number):
+                if self.handed_over(issue):
+                    why = "it was handed to the maintainer for a mechanical reason (last comment)"
+                    found[issue.number] = (issue, why)
         for issue, why in self.passed_over(plan):
             took = self.passed.get(issue.number, timedelta())
-            if took >= PASSED_OVER and not self.tried(issue.number):
-                hours = took // timedelta(hours=1)
-                reason = f"it was passed over for {hours} hours with a worker slot free ({why})"
-                found[issue.number] = (issue, reason)
-        for issue, why in self.unmerged():
-            found.setdefault(issue.number, (issue, why))
+            if took < PASSED_OVER:
+                continue
+            with self.skip_unreadable(issue.number):
+                if not self.tried(issue.number):
+                    hours = took // timedelta(hours=1)
+                    reason = f"it was passed over for {hours} hours with a worker slot free ({why})"
+                    found[issue.number] = (issue, reason)
+        for pull in gh_pages(self.gh, "repos/{owner}/{repo}/pulls?state=open"):
+            with self.skip_unreadable(pull["number"]):
+                if unmerged := self.unmerged(pull):
+                    found.setdefault(unmerged[0].number, unmerged)
         return sorted(found.values(), key=lambda item: item[0].rank)
 
+    @contextlib.contextmanager
+    def skip_unreadable(self, number: int) -> Iterator[None]:
+        """Leave out an issue or a PR that GitHub can't show (it names a deleted issue, say),
+        saying so once."""
+        try:
+            yield
+        except subprocess.CalledProcessError as error:
+            if number not in self.unreadable:
+                self.unreadable.add(number)
+                say(f"#{number}: can't tell whether it is stuck: {error}")
+
     def tried(self, number: int) -> bool:
+        if number in self.looked_into:
+            return True
         path = f"repos/{{owner}}/{{repo}}/issues/{number}"
-        return attempt(trusted_comments(self.gh, path)) is not None
+        return self.was_tried(number, trusted_comments(self.gh, path))
+
+    def was_tried(self, number: int, comments: list[dict[str, Any]]) -> bool:
+        """Whether the issue had its attempt. One left open by an orchestrator killed before the
+        session started is ended here, once no session can be at it any more."""
+        state = attempt(comments)
+        if state == "open" and not self.args.dry_run and self.looking is None:
+            begun = [c for c in comments if marked(c.get("body") or "", STUCK_MARK)][-1]
+            if datetime.now(UTC) - stamp(begun["created_at"]) > STUCK_LIMIT + GRACE:
+                self.end_look(number, None, NO_LOOK)
+        elif state == "ended":
+            self.looked_into.add(number)
+        return state is not None
 
     def handed_over(self, issue: Issue) -> bool:
         """Whether an issue labelled for the maintainer got there for a mechanical reason and nobody
@@ -2131,35 +2192,36 @@ class Runner:
             path = f"repos/{{owner}}/{{repo}}/issues/{issue.number}"
             comments = trusted_comments(self.gh, path)
             last = (comments[-1].get("body") or "") if comments else ""
-            known = (issue.updated, marked(last, HANDED_MARK) and attempt(comments) is None)
-            self.asking[issue.number] = known
+            tried = self.was_tried(issue.number, comments)
+            known = (issue.updated, marked(last, HANDED_MARK) and not tried)
+            if attempt(comments) != "open":  # read again until that is settled
+                self.asking[issue.number] = known
         return known[1]
 
-    def unmerged(self) -> Iterator[tuple[Issue, str]]:
-        """The issues whose PR passed CI long ago and hasn't merged. A PR is marked ready, and so
-        gets its CI, only after its review (ship-pr, step 4). One with a live session is left to it:
-        a worker's time limit ends that."""
+    def unmerged(self, pull: dict[str, Any]) -> tuple[Issue, str] | None:
+        """The issue of an open PR that passed CI long ago and hasn't merged. A PR is marked ready,
+        and so gets its CI, only after its review (ship-pr, step 4). One with a live session is
+        left to it: a worker's time limit ends that."""
         now = datetime.now(UTC)
-        for pull in gh_pages(self.gh, "repos/{owner}/{repo}/pulls?state=open"):
-            labels = {label["name"] for label in pull.get("labels", [])}
-            if pull["draft"] or not trusted(pull) or not from_this_repo(pull):
-                continue
-            number = issue_of(pull)
-            if number is None or labels & {ASK, HOLD} or number in self.workers:
-                continue
-            if any(s.live for s in sessions_of(number, self.listed)):
-                continue
-            since = green_since(self.gh, pull["head"]["sha"])
-            if since is None or now - since < GREEN_LONG:
-                continue
-            raw = self.gh(f"repos/{{owner}}/{{repo}}/issues/{number}")
-            issue = Issue.from_api(raw)
-            if raw["state"] == "closed" or not issue.trusted or issue.labels & {ASK, HOLD}:
-                continue
-            if not self.tried(number):
-                hours = (now - since) // timedelta(hours=1)
-                why = f"its PR #{pull['number']} passed CI {hours} hours ago and hasn't merged"
-                yield issue, why
+        labels = {label["name"] for label in pull.get("labels", [])}
+        if pull["draft"] or not trusted(pull) or not from_this_repo(pull) or labels & {ASK, HOLD}:
+            return None
+        number = issue_of(pull)
+        if number is None or number in self.workers or number in self.looked_into:
+            return None
+        if any(s.live for s in sessions_of(number, self.listed)):
+            return None
+        since = green_since(self.gh, pull["head"]["sha"])
+        if since is None or now - since < GREEN_LONG:
+            return None
+        raw = self.gh(f"repos/{{owner}}/{{repo}}/issues/{number}")
+        issue = Issue.from_api(raw)
+        if raw["state"] == "closed" or not issue.trusted or issue.labels & {ASK, HOLD}:
+            return None
+        if self.tried(number):
+            return None
+        hours = (now - since) // timedelta(hours=1)
+        return issue, f"its PR #{pull['number']} passed CI {hours} hours ago and hasn't merged"
 
     def start_look(self, plan: Plan) -> None:
         """Have one session look into the first stuck issue, unless one is at work."""

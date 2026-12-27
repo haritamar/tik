@@ -146,7 +146,8 @@ class Unstick:
                 raise RefusedError(f"#{self.number} can't depend on itself")
         if not new:
             raise RefusedError("give --touches or --depends")
-        said = ["The session looking into this issue corrected its sections."]
+        self.public("; ".join(new.values()))
+        said = [orc.STUCK_NOTE, "The session looking into this issue corrected its sections."]
         for heading, text in new.items():
             before = orc.section(body, heading)
             body = replace_section(body, heading, text)
