@@ -1984,8 +1984,9 @@ class Runner:
     # Stuck work (#519).
 
     def follow_look(self) -> None:
-        """Follow the session that looks into a stuck issue, and settle it once it ended. Before planning, so
-        that no worker starts on the issue meanwhile; a failure here never holds up the others."""
+        """Follow the session that looks into a stuck issue, and settle it once it ended. Before
+        planning, so that no worker starts on the issue meanwhile; a failure here never holds up the
+        others."""
         newest = newest_look(self.listed)
         if self.args.dry_run:
             self.looking = newest[1] if newest and newest[0].live else None
@@ -2038,8 +2039,8 @@ class Runner:
             self.gh(
                 f"{path}/comments",
                 "-f",
-                f"body={STUCK_END}\nNo session looked into this issue after all ({how}). Its labels"
-                " stay as they were, and it isn't tried again.",
+                f"body={STUCK_END}\nThe session looking into this issue did not finish ({how})."
+                " Its labels stay as they were, and it isn't tried again.",
             )
             say(f"\a#{number} was not looked into ({how}): its labels stay as they were")
         elif attempt(comments) == "open":
@@ -2047,8 +2048,8 @@ class Runner:
             self.hand_over(
                 number,
                 f"The session that looked into this issue left no result ({how})."
-                f" Its conversation is session {session.id} on the maintainer's machine. To retry, remove `{ASK}` and label it `{READY}`"
-                " again.",
+                f" Its conversation is session {session.id} on the maintainer's machine."
+                f" To retry, remove `{ASK}` and label it `{READY}` again.",
             )
             say(f"\athe look into #{number} left no result ({how}): it is the maintainer's")
         else:
