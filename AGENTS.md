@@ -237,6 +237,8 @@ creates the whole schema instead (docs/plan/13, "Before going live"). Hosted URL
 a column or an enum value and use it, or stop using one and drop it, and no issue or PR waits for a
 release. Mistakes are fixed forward, not rolled back. What a migration still must do is keep the rows
 and values that are needed (a new required column gets a value for the rows there are).
+Values that move elsewhere are moved in the migration itself, before the drop: `tik migrate`'s own
+backfills run after all migrations.
 
 **Database conventions:** money columns use the `Money` type (`tik/db/types.py`): exact Decimal,
 at most 12 places, floats rejected, stored canonically (text on SQLite, NUMERIC(30,12)
