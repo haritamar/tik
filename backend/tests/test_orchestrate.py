@@ -35,6 +35,12 @@ def no_retro(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(orc, "retro_due", lambda gh, now: (False, "not due"))
 
 
+@pytest.fixture(autouse=True)
+def nothing_stuck(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Looking into stuck work has its own tests (test_unstick.py); here nothing is."""
+    monkeypatch.setattr(orc.Runner, "find_stuck", lambda runner, plan: [])
+
+
 def issue(number: int, touches: str | None = "`scripts/`", depends: str = "Nothing.", *labels: str):
     body = "## What and why\nSomething.\n"
     if touches is not None:
