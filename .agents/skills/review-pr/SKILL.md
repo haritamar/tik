@@ -32,7 +32,7 @@ tests don't cover. Judge the code, not the author's description of it.
 
 - Run lint, types and **the tests of the modules the change touches** (and of the code that uses
   them), for the sides it touches, then your own probes. Not the whole suite, in any round: CI runs
-  it, with the coverage gates, once the PR is marked ready, and nothing merges without it
+  it, with the coverage gates, on every push, and nothing merges without it
   (AGENTS.md, "Run the full suite once").
   - backend (`cd backend`): `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`
     and `uv run pytest -q -n auto tests/test_x.py tests/api/test_y.py --cov --cov-report=json
@@ -174,7 +174,7 @@ The classes of defect earlier reviews found here, roughly most common first:
 - Code that uses locks, raw SQL or a new column type has a test marked `@pytest.mark.postgres`
   (or `postgres_only`), and so does the fix of a bug that only Postgres shows: CI runs only the
   marked tests on Postgres. Run the touched files there with `just test-pg tests/test_x.py`
-  (after a change to how tik uses the database, the lead runs all of `just test-pg` once).
+  (after a change to how tik uses the database, the lead has CI run all of them there once).
 - No timing assumptions (sleeps racing threads): make concurrency tests deterministic.
 - No network: refreshes and fetches are patched.
 - Expected values are exact, computed by hand, not copied from the output.

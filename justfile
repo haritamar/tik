@@ -25,8 +25,9 @@ dev:
     (cd frontend && npm run dev) & \
     wait
 
-# Lint, typecheck and unit tests on both sides
+# Lint, typecheck and unit tests on both sides (not in a headless worker's worktree: CI runs them, #548)
 test:
+    @python3 scripts/whole_suite.py test
     cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
     cd backend && uv run pytest -n auto --cov --cov-report=term --cov-report=json
     python3 scripts/check_coverage.py backend/coverage.json
@@ -36,6 +37,7 @@ test:
 test-pg *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    python3 scripts/whole_suite.py test-pg {{ args }}
     # The name is the worktree's, so a container left by a killed run is removed by the next one.
     # Everything else goes by the container's id, so a run only ever ends its own. -v: its data volume too.
     name="tik-test-pg-$(pwd -P | cksum | cut -d' ' -f1)"
@@ -50,10 +52,14 @@ test-pg *args:
     cd backend
     TIK_TEST_PG_URL="postgresql+psycopg://postgres:pg@$addr/postgres" uv run pytest -n auto {{ args }}
 
-# Playwright smoke test against the built frontend
-e2e: build
+# Playwright smoke test against the built frontend, or only the specs named (e2e/x.spec.ts)
+e2e *args: (_not-whole "e2e" args) build
     @if [ -n "$TIK_PORT_BASE" ]; then echo "tik e2e: ports $((TIK_PORT_BASE + 3))-$((TIK_PORT_BASE + 7))"; else echo "tik e2e: ports 8123-8127"; fi
-    cd frontend && npx playwright test
+    cd frontend && npx playwright test {{ args }}
+
+# Stops a whole run in a headless worker's worktree
+_not-whole recipe *args:
+    @python3 scripts/whole_suite.py {{ recipe }} {{ args }}
 
 # Build the frontend into frontend/dist
 build:

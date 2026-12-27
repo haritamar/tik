@@ -14,11 +14,13 @@ from typing import Any
 import pytest
 
 from .parts import ids_of_part, parse
-from .test_ci_filters import JOBS
+from .test_ci_filters import JOBS, WORKFLOW
 
 BACKEND = Path(__file__).parents[1]
 # Options of the jobs' commands that change how tests run or are reported, never which ones run.
 HOW = re.compile(r"--(cov|cov-report|cov-fail-under|durations|junitxml)(=.*)?")
+# `inputs.postgres == 'x' && 'this' || 'that'`, as GitHub's expressions choose between two values.
+CHOICE = re.compile(r"\$\{\{ inputs\.postgres == '(\w+)' && '([^']+)' \|\| '([^']+)' \}\}")
 HOW_WITH_VALUE = {"-n", "--dist"}
 
 SUITE = """
@@ -39,8 +41,9 @@ def test_live(): pass
 """
 
 
-def commands(job: str) -> list[list[str]]:
-    """The arguments each part of a job gives pytest, as GitHub fills them in."""
+def commands(job: str, asked: str | None = None) -> list[list[str]]:
+    """The arguments each part of a job gives pytest, as GitHub fills them in; `asked`: the
+    `postgres` input of a run by hand."""
     strategy = JOBS[job]["strategy"]
     assert set(strategy["matrix"]) == {"part"}
     parts = strategy["matrix"]["part"]
@@ -51,6 +54,8 @@ def commands(job: str) -> list[list[str]]:
     for part in parts:
         run = step["run"].replace("${{ matrix.part }}", str(part))
         run = run.replace("${{ strategy.job-total }}", str(len(parts)))
+        run = CHOICE.sub(lambda m: m[2] if asked == m[1] else m[3], run)
+        assert "${{" not in run
         words = shlex.split(run)
         assert words[:3] == ["uv", "run", "pytest"]
         filled.append(words[3:])
@@ -127,6 +132,14 @@ def test_nothing_else_picks_the_tests(job: str, selection: list[str]) -> None:
     args = [which(part) for part in commands(job)]
     total = len(args)
     assert args == [[f"--part={n}/{total}", *selection] for n in range(1, total + 1)]
+
+
+def test_a_run_by_hand_can_take_every_test_on_postgres(suite: Path) -> None:
+    given = WORKFLOW["on"]["workflow_dispatch"]["inputs"]["postgres"]
+    assert (given["options"], given["default"]) == (["marked", "all"], "marked")
+    assert commands("postgres", "marked") == commands("postgres")
+    ran = [t for args in commands("postgres", "all") for t in collected(suite, which(args))]
+    assert len(ran) == len(set(ran)) == 2 * 15
 
 
 @pytest.mark.parametrize("job", ["backend", "postgres"])

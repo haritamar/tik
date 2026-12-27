@@ -618,8 +618,8 @@ def from_this_repo(pull: dict[str, Any]) -> bool:
 
 
 def green_since(gh: Gh, sha: str) -> datetime | None:
-    """When a commit's `ci-ok` passed. None while a check runs, or when the latest one didn't (a
-    draft's run leaves a failed one)."""
+    """When a commit's `ci-ok` passed. None while a check runs, or when the latest one
+    didn't (an earlier run may have left a failed one)."""
     runs = gh(f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100")["check_runs"]
     if any(run["status"] != "completed" for run in runs):
         return None
@@ -628,6 +628,13 @@ def green_since(gh: Gh, sha: str) -> datetime | None:
     if last is None or last.get("conclusion") != "success":
         return None
     return stamp(last["completed_at"])
+
+
+def ready_since(gh: Gh, number: int) -> datetime | None:
+    """When a PR was last marked ready. None when it never was a draft."""
+    events = gh_pages(gh, f"repos/{{owner}}/{{repo}}/issues/{number}/events")
+    marked_ready = [e["created_at"] for e in events if e.get("event") == "ready_for_review"]
+    return max(map(stamp, marked_ready), default=None)
 
 
 def stuck_prompt(number: int, reason: str) -> str:
@@ -688,6 +695,9 @@ def worker_prompt(issue: Issue, worktree: Path, branch: str) -> str:
 {WORKER_LINE}{issue.number}. Assume no one reads this chat: never ask a
 question in it. (The maintainer may attach and write to you; then follow what they say.)
 The issue is already claimed for you on this branch.
+
+Never run a whole test suite on this computer, which other workers share: only the test files of
+what you change. Push, and CI runs all of it, on a draft PR too. Tell your subagents the same.
 
 Take the issue to a merged PR with the ship-pr skill (.agents/skills/ship-pr/SKILL.md), following
 AGENTS.md (and {LOCAL_RULES}, if it is there): skip step 0's claim and step 1's worktree, do
@@ -1448,7 +1458,8 @@ class Runner:
 
     def ci_pending(self, number: int) -> bool:
         """Whether branch issue-N has an open PR marked ready whose checks haven't all finished.
-        Right after `gh pr ready` no check may be listed yet: that counts as not pending."""
+        CI runs on a draft too (#548), but its worker is busy with the review meanwhile. Right
+        after a push no check may be listed yet: that counts as not pending."""
         pulls = self.gh(
             f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:issue-{number}&state=open&per_page=10"
         )
@@ -2200,9 +2211,10 @@ class Runner:
         return known[1]
 
     def unmerged(self, pull: dict[str, Any]) -> tuple[Issue, str] | None:
-        """The issue of an open PR that passed CI long ago and hasn't merged. A PR is marked ready,
-        and so gets its CI, only after its review (ship-pr, step 4). One with a live session is
-        left to it: a worker's time limit ends that."""
+        """The issue of an open PR that could have merged long ago and hasn't: its CI passed and it
+        is marked ready, which it is only after its review (ship-pr, step 5). CI runs on drafts
+        too (#548), so the later of the two counts. One with a live session is left to it: a
+        worker's time limit ends that."""
         now = datetime.now(UTC)
         labels = {label["name"] for label in pull.get("labels", [])}
         if pull["draft"] or not trusted(pull) or not from_this_repo(pull) or labels & {ASK, HOLD}:
@@ -2215,6 +2227,9 @@ class Runner:
         since = green_since(self.gh, pull["head"]["sha"])
         if since is None or now - since < GREEN_LONG:
             return None
+        since = max(since, ready_since(self.gh, pull["number"]) or since)
+        if now - since < GREEN_LONG:
+            return None
         raw = self.gh(f"repos/{{owner}}/{{repo}}/issues/{number}")
         issue = Issue.from_api(raw)
         if raw["state"] == "closed" or not issue.trusted or issue.labels & {ASK, HOLD}:
@@ -2222,7 +2237,8 @@ class Runner:
         if self.tried(number):
             return None
         hours = (now - since) // timedelta(hours=1)
-        return issue, f"its PR #{pull['number']} passed CI {hours} hours ago and hasn't merged"
+        why = f"its PR #{pull['number']} has been ready, with CI passed, for {hours} hours"
+        return issue, f"{why} and hasn't merged"
 
     def start_look(self, plan: Plan) -> None:
         """Have one session look into the first stuck issue, unless one is at work."""
