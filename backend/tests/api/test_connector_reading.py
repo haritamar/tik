@@ -911,6 +911,7 @@ def test_where_numbers_overlap_their_order_changes_nothing() -> None:
         ("Loan AB1C-2D3", ["AB1C", "1C2D3"]),  # each begins or ends in the other
         ("Loan 1A1A1", ["1A1"]),  # it begins again inside itself
         ("Loan 12AB34", ["12AB", "34"]),  # side by side
+        ("Loan AB1 1234 C2D3", ["AB1C2D3", "1234"]),  # one splits the other
     ):
         for ordered in permutations(numbers):
             assert hide_parts(name, list(ordered)) == f"Loan {HIDDEN}", (name, ordered)

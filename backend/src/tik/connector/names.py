@@ -133,7 +133,10 @@ def _hide(text: str, spans: list[Span]) -> str:
 def _hide_own(text: str, numbers: list[str], others: list[Span]) -> str:
     """`text` without the account numbers in it, nor what is at `others`."""
     text, parts = _hide(text, _own(text, numbers) + others), _parts(numbers)
-    # The digits left on both sides of what is hidden can be a part together.
+    # What is left on both sides of what is hidden can be a number, or a part of one, together.
+    for number in numbers:
+        if any(c.isalpha() for c in number):
+            text = re.sub(_spaced(number), HIDDEN, text, flags=re.IGNORECASE)
     return _DIGITS.sub(lambda m: HIDDEN if any(p in _digits(m[0]) for p in parts) else m[0], text)
 
 

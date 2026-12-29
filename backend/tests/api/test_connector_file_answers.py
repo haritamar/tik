@@ -329,6 +329,24 @@ def test_a_files_own_name_for_its_account(ready: Assistant, sent: bool) -> None:
     assert p["answer"]["name"] == name  # the person sees it whole
 
 
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_rows_words_in_the_question_of_its_day(ready: Assistant, sent: bool) -> None:
+    a, words = ready, "Deposit ab-1c 2d/3"
+    file = add(a, YEARLY, ms.phoenix_yearly_pdf())
+    with db(a.browser.client).sessions.begin() as s:
+        brokerage(s, s.get_one(Portfolio, pid(a.browser)), "Mine", "AB1C2D3")
+        imp = s.get_one(Import, file["id"])
+        if sent:
+            imp.summary_json = {**(imp.summary_json or {}), "sent": True, "assistant": "Helper"}
+        preview = dict(imp.preview_json or {})
+        rows = [r | {"raw_action": words} for r in preview["estimated_rows"]]
+        imp.preview_json = {**preview, "estimated_rows": rows}
+    [q] = by_kind(a)["file_row_dates"]
+    [row] = q["rows"]
+    assert row["action"] == (words if sent else "Deposit •••")
+    assert f'"{row["action"]}"' in q["question"]
+
+
 # --- when a proposal ends ------------------------------------------------------------------------
 
 
