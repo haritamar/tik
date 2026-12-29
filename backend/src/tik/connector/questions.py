@@ -31,6 +31,7 @@ from tik.connector.names import (
     called,
     day,
     listed,
+    may_be_assistants,
     named,
 )
 from tik.db.enums import PropertyItem, ReportKind, Role, SecurityKind, TransactionType
@@ -345,10 +346,13 @@ def question_of_file(imp: Import, names: Names) -> Question:
     if imp.period_from and imp.period_to:
         whose += f", for {day(imp.period_from)} to {day(imp.period_to)},"
     unknown = (imp.preview_json or {}).get("unknown_actions") or []
+    theirs = may_be_assistants(imp)
     actions = [
         ReportAction(
-            action=names.report_text(a["raw_action"]),
-            description=names.report_text(a["description"]) if a["description"] else None,
+            action=names.report_text(a["raw_action"], by_assistant=theirs),
+            description=names.report_text(a["description"], by_assistant=theirs)
+            if a["description"]
+            else None,
         )
         for a in unknown
     ]
@@ -396,10 +400,11 @@ def _file_account(q: FileQuestion, names: Names) -> Question:
         needs = (
             "its kind, which the file doesn't say, and " if asked.needs_kind else ""
         ) + "a short name if the person wants one"
+        called_ = names.report_text(asked.default_name, by_assistant=may_be_assistants(q.imp))
         answers.append(option(
             "new", "None of the accounts in tik: one is made for this file. Send `new_account` "
             f"with {needs}. Without a name it is called "
-            f'"{names.report_text(asked.default_name)}".'
+            f'"{called_}".'
         ))  # fmt: skip
     elif not fits:
         why.append("The portfolio has no property yet that the file can be of: the person adds "
@@ -436,8 +441,9 @@ def _row_same(q: FileQuestion, pair: AlikePair, names: Names) -> Question:
     file, mine, other = _waiting_file(q.imp, names), pair.row.row, pair.other
     account = names.account(q.imp.account_id)
     # A file's own words can hold an account's number, and so can what an assistant called its
-    # document; a saved row's security is one of tik's.
-    said = None if mine.security is None else names.report_text(mine.security)
+    # document; a saved row's security is one of tik's. The file is a manual one, so its words
+    # may be an assistant's too.
+    said = None if mine.security is None else names.report_text(mine.security, by_assistant=True)
     in_file = _movement(mine, pair.row.number, file, said)
     added = _movement(other, other.number, names.note(other.source), other.security)
     which = "a row" if added.row is None else f"row {added.row}"
@@ -497,10 +503,11 @@ def question_of_waiting(q: FileQuestion, names: Names) -> Question:
             answers=[option("date", "Send it as `day`: the day whose holdings it lists.")],
             accounts=accounts, securities=[], start=imp.as_of, end=imp.as_of,
         )  # fmt: skip
+    theirs = may_be_assistants(imp)
     rows = [
         UndatedRow(
-            row=r.file_row_index, action=names.report_text(r.raw_action), amount=r.amount,
-            start=r.within_from, end=r.within_to, estimate=r.estimated_date,
+            row=r.file_row_index, action=names.report_text(r.raw_action, by_assistant=theirs),
+            amount=r.amount, start=r.within_from, end=r.within_to, estimate=r.estimated_date,
         )
         for r in q.rows
     ]  # fmt: skip

@@ -326,7 +326,10 @@ def _answer(names: Names, said: dict[str, Any]) -> str:
         case "account":
             return called(names.account(i)) if names.has(i := said["account"]) else f"account {i}"
         case "new":
-            return names.note(f'a new account, "{said["name"]}"')
+            name = f'a new account, "{said["name"]}"'
+            if said.get("by_report"):
+                return names.report_text(name, by_assistant=False)
+            return names.note(name)
         case "period":
             return f"{on(said['start'])} to {on(said['end'])}"
         case "date":

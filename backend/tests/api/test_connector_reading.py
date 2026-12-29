@@ -9,6 +9,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import date, timedelta
+from itertools import permutations
 from typing import Any, get_args
 
 import pytest
@@ -902,6 +903,96 @@ def test_a_run_of_digits_is_hidden_whole_around_a_number() -> None:
         ("Loan 789-123456-AB", ["123456AB"]),
     ):
         assert hide_parts(name, numbers) == f"Loan {HIDDEN}", name
+
+
+def test_where_numbers_overlap_their_order_changes_nothing() -> None:
+    for name, numbers in (
+        ("Loan AB1C2D3", ["1C2", "AB1C2D3"]),  # one inside the other
+        ("Loan AB1C-2D3", ["AB1C", "1C2D3"]),  # each begins or ends in the other
+        ("Loan 1A1A1", ["1A1"]),  # it begins again inside itself
+        ("Loan 12AB34", ["12AB", "34"]),  # side by side
+        ("Loan AB1 1234 C2D3", ["AB1C2D3", "1234"]),  # one splits the other
+        ("Loan D4A 4AD8 D8D", ["D4AD8D", "4AD8"]),  # and both can be made of what is left
+    ):
+        for ordered in permutations(numbers):
+            assert hide_parts(name, list(ordered)) == f"Loan {HIDDEN}", (name, ordered)
+
+
+def test_what_stands_beside_a_number_is_hidden_only_as_a_part_of_one() -> None:
+    numbers = ["12-345678", "2345", "99123"]
+    for ordered in map(list, permutations(numbers)):
+        assert hide_parts("Bank 12-345678 2019", ordered) == f"Bank {HIDDEN} 2019"
+        assert hide_parts("Bank 12-345678, 4567", ordered) == f"Bank {HIDDEN}, {HIDDEN}"
+        # 2345 stands in it, and what is left on its two sides is the rest of 12-345678.
+        assert "1" not in (said := hide_parts("Bank 1 2345 678", ordered)) and "6" not in said
+        assert hide_parts("Bank 2019 12AB, 2020", [*ordered, "12AB"]) == f"Bank 2019 {HIDDEN}, 2020"
+        # Digits of a number on both sides of another one.
+        assert hide_parts("Bank 99 2345 123", ordered) == f"Bank {HIDDEN}"
+
+
+LETTERED = "AB1C2D3"
+SPELLED = "ab-1c 2d/3"  # LETTERED, with no longer run of digits in it
+WORDS = f"fee {SPELLED} of 7788 on day 12"
+
+
+def lettered_file(a: Assistant, **fields: Any) -> None:
+    """The file that waits for an action's type has WORDS in it, and an account has LETTERED."""
+    found = made(a)
+    with db(a.browser.client).sessions.begin() as s:
+        s.get_one(Account, found.accounts["Broker"]).external_account_no = LETTERED
+        [imp] = waiting.action_files(s, pid(a.browser))
+        actions = [{"raw_action": WORDS, "description": WORDS}]
+        imp.preview_json = {**(imp.preview_json or {}), "unknown_actions": actions}
+        imp.summary_json = {**(imp.summary_json or {}), **fields.pop("summary", {})}
+        for name, value in fields.items():
+            setattr(imp, name, value)
+
+
+def reads(a: Assistant) -> str:
+    [q] = by_kind(a)["unknown_action"]
+    [action] = q["actions"]
+    assert action["action"] == action["description"]
+    assert f'"{action["action"]}"' in q["question"]
+    return str(action["action"])
+
+
+HIDES_OWN = f"fee {HIDDEN} of {HIDDEN} on day 12"
+HIDES_LONG = f"fee {SPELLED} of {HIDDEN} on day 12"
+
+
+@pytest.mark.parametrize(
+    ("fields", "read"),
+    [
+        ({}, HIDES_OWN),
+        # tik fetched it from the broker, as an assistant asked: its words are the broker's.
+        ({"summary": {"sent": True, "assistant": "Helper", "fetched": "ibkr"}}, HIDES_OWN),
+        ({"summary": {"sent": True, "assistant": "Helper"}}, HIDES_LONG),
+        ({"parser_version": "manual-1"}, HIDES_LONG),
+    ],
+)
+def test_a_reports_words_hide_a_number_with_letters(
+    a: Assistant, fields: dict[str, Any], read: str
+) -> None:
+    lettered_file(a, **fields)
+    a.connect(pid(a.browser))
+    assert reads(a) == read
+    [connection] = a.browser.client.get("/api/connector/connections").json()
+    a.connect(pid(a.browser), "details", renew=connection["id"])
+    assert reads(a) == WORDS
+
+
+def test_what_an_assistant_sent_reads_the_same_whatever_the_numbers_are(a: Assistant) -> None:
+    lettered_file(a, summary={"sent": True, "assistant": "Helper"})
+    a.connect(pid(a.browser))
+    said = set()
+    for number in (LETTERED, "1C2", "7788", "12", "ZZ9Y8X7", None):
+        with db(a.browser.client).sessions.begin() as s:
+            for account in s.scalars(select(Account)):
+                account.external_account_no = None
+            s.flush()
+            s.scalars(select(Account).order_by(Account.id)).first().external_account_no = number  # type: ignore[union-attr]
+        said.add(reads(a))
+    assert said == {HIDES_LONG}
 
 
 def test_the_instructions(a: Assistant) -> None:

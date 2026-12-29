@@ -17,6 +17,7 @@ from tik.waiting import FileAsks, file_questions
 
 from ..test_property_rows import rows_file
 from .connector import Assistant
+from .connector_portfolio import brokerage
 from .test_auth import db, fake, hosted  # noqa: F401 (fixtures)
 from .test_connector import OTHER, a, b, documents, pid, share  # noqa: F401 (fixtures)
 from .test_connector_file_answers import now, outcome, refusal
@@ -248,6 +249,22 @@ def test_a_row_that_reads_otherwise_is_asked_again(ready: Assistant) -> None:
     assert len(shown(a)) == 1
     change(day="2025-03-19")
     assert shown(a) == []
+
+
+def test_a_manual_files_words_never_go_by_the_accounts_numbers(ready: Assistant) -> None:
+    """An assistant may have written it for the person to add."""
+    a, home = ready, flat(ready)
+    added(a, home)
+    imp, words = file(a), "Fund ab-1c 2d/3 of 7788"
+    with db(a.browser.client).sessions.begin() as s:
+        brokerage(s, s.get_one(Portfolio, pid(a.browser)), "Mine", "AB1C2D3")
+        found = s.get_one(Import, imp)
+        assert found.preview_json is not None
+        [asked] = found.preview_json["file_rows"]
+        rows = [asked | {"row": asked["row"] | {"security": words}}]
+        found.preview_json = found.preview_json | {"file_rows": rows}
+    [q] = pairs(a)
+    assert q["pair"]["in_file"]["security"] == "Fund ab-1c 2d/3 of •••"
 
 
 def test_it_isnt_recorded_when_the_stored_preview_is_behind(ready: Assistant) -> None:

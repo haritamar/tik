@@ -22,7 +22,15 @@ from tik.analytics.property_value import missing_notices
 from tik.connections import lock_user
 from tik.connector import questions
 from tik.connector.calling import ToolAnswer, answer, caller, data_page, sessions, settings
-from tik.connector.names import DATA_NOT_INSTRUCTIONS, HIDDEN, Names, called, day, listed
+from tik.connector.names import (
+    DATA_NOT_INSTRUCTIONS,
+    HIDDEN,
+    Names,
+    called,
+    day,
+    listed,
+    may_be_assistants,
+)
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission, parse
 from tik.db.enums import AccountKind, Role, TransactionType
@@ -215,14 +223,16 @@ def _new_account(names: Names, q: FileQuestion, sent: ProposedAnswer) -> tuple[A
             name_to_type(names, name, by_hand="leave the name out, and tik gives it one")
         except ToolError as e:
             raise Refused(str(e).removeprefix("Nothing was sent: ")) from None
-        shown = names.note(name)
+        shown, by_report = names.note(name), False
     else:  # as the person's own answer without one
         summary = q.imp.summary_json or {}
         name = default_name(q.imp.institution, kind, summary.get("account_name"))
-        shown = names.report_text(name)
+        by_report = not may_be_assistants(q.imp)
+        shown = names.report_text(name, by_assistant=not by_report)
     of_kind = "" if kind is None else f", of the kind {kind.value.replace('_', ' ')}"
     return (
-        {"answer": "new", "name": name, "kind": None if kind is None else kind.value},
+        {"answer": "new", "name": name, "kind": None if kind is None else kind.value}
+        | ({"by_report": True} if by_report else {}),  # for `list_prepared`: whose words it is
         f'A new account, "{shown}"{of_kind}, made for this file.',
     )
 
