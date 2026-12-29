@@ -52,7 +52,7 @@ MAX_COST = Decimal(1_000_000)  # a recorded cost beyond this is a broken comment
 PARALLEL = 8  # `gh api` calls at once for the merged PRs (one by one took minutes)
 SIZE = ("additions", "deletions", "changed_files", "commits")
 KEPT = "dashboard-finished.json"  # in the clone's git directory
-KEPT_FORMAT = 1  # raise it when `read_facts` gives something else, or whose text counts changes
+KEPT_FORMAT = 1  # raise it when `read_facts` gives something else
 
 
 def attempt(fn: Callable[..., Any], *args: Any) -> Any:
@@ -219,14 +219,19 @@ class Kept:
 
     def __init__(self, path: Path | None, repo: str) -> None:
         self.path = path
-        self.repo = repo
+        # What the kept facts depend on, besides the PR: another of these, and none are used.
+        self.header = {
+            "format": KEPT_FORMAT,
+            "repo": repo,
+            "trusted": sorted(orc.TRUSTED) + sorted(orc.TRUSTED_BOTS),
+        }
         self.old: dict[str, Any] = {}
         self.new: dict[str, Any] = {}  # only what this build used: PRs no longer listed drop out
         if path is None:
             return
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
-            if (saved["format"], saved["repo"]) == (KEPT_FORMAT, repo):
+            if {name: saved[name] for name in self.header} == self.header:
                 self.old = dict(saved["pulls"])
         except (OSError, ValueError, KeyError, TypeError):
             pass  # none yet, broken, or not ours
@@ -250,7 +255,7 @@ class Kept:
         """Through a rename, as several workers may build the page at once."""
         if self.path is None or self.new == self.old:
             return
-        text = json.dumps({"format": KEPT_FORMAT, "repo": self.repo, "pulls": self.new})
+        text = json.dumps(self.header | {"pulls": self.new})
         temporary = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
         try:
             temporary.write_text(text, encoding="utf-8")

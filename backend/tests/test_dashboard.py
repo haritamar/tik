@@ -941,6 +941,16 @@ def test_a_broken_or_foreign_file_is_ignored_and_replaced(tmp_path, spoil):
     assert about_merged(fake, path) == ([], page)
 
 
+def test_a_change_to_whose_text_counts_reads_everything_again(tmp_path, monkeypatch):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    fake.routes[f"{R}/issues/80/comments"][0]["author_association"] = "MEMBER"
+    first, page = about_merged(fake, path)
+    assert "$1.50" in page
+    monkeypatch.setattr(orc, "TRUSTED", {"OWNER"})
+    calls, page = about_merged(fake, path)
+    assert calls == first and "$1.50" not in page
+
+
 def test_a_file_that_is_not_text_is_ignored(tmp_path):
     fake, path = two_merged(), tmp_path / dash.KEPT
     path.write_bytes(b"\xff\xfe\x00")
