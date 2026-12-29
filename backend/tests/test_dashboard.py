@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -798,10 +799,177 @@ def test_duration_text(delta, text):
 
 def test_main_writes_the_page(tmp_path, monkeypatch):
     fake = FakeGh()
+    fake.routes |= merged_fake().routes
     monkeypatch.setattr(orc, "gh_api", fake)
+    monkeypatch.setattr(orc, "git_dir", lambda: tmp_path)
     out = tmp_path / "sub" / "index.html"
     assert dash.main(["--out", str(out), "--days", "7"]) == 0
     assert out.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+    assert (tmp_path / dash.KEPT).exists()
+
+
+@pytest.mark.parametrize("error", [OSError("no git"), subprocess.CalledProcessError(128, ["git"])])
+def test_main_writes_the_page_without_a_git_directory(tmp_path, monkeypatch, error):
+    def git_dir() -> Path:
+        raise error
+
+    monkeypatch.setattr(orc, "gh_api", merged_fake())
+    monkeypatch.setattr(orc, "git_dir", git_dir)
+    out = tmp_path / "index.html"
+    assert dash.main(["--out", str(out)]) == 0
+    assert [f.name for f in tmp_path.iterdir()] == ["index.html"]
+
+
+# --- Finished PRs read once (#580) ----------------------------------------------------------
+
+MERGED = "pulls?state=closed&sort=updated&direction=desc"
+
+
+def two_merged() -> FakeGh:
+    """#80, inside the window, and #81, merged before it (only its cost is read)."""
+    fake = merged_fake()
+    old = pull(81, merged_at=ago(days=40), created_at=ago(days=41), updated_at=ago(days=40))
+    fake.set(MERGED, [*fake.routes[f"{R}/{MERGED}"], old])
+    fake.set("issues/80/comments", [comment(cost_comment("1.50"), ago(days=1))])
+    fake.set("issues/81/comments", [comment(cost_comment("2.50"), ago(days=40))])
+    return fake
+
+
+def about_merged(fake: FakeGh, path: Path | None, days: int = 30) -> tuple[list[str], str]:
+    """The requests about single PRs and their issues in one build, and its page."""
+    fake.calls.clear()
+    page = dash.render(dash.collect(fake, NOW, days, path))
+    single = re.compile(rf"{re.escape(R)}/(?:issues|pulls)/\d+")
+    return sorted(
+        c.split("?")[0].removeprefix(f"{R}/") for c in fake.calls if single.match(c)
+    ), page
+
+
+ALL_80 = ["issues/5/comments", "issues/80/comments", "issues/80/events", "pulls/80"]
+
+
+def test_an_unchanged_finished_pr_is_read_once_and_the_page_is_the_same(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    plain = about_merged(fake, None)[1]
+    first, page = about_merged(fake, path)
+    assert first == sorted([*ALL_80, "issues/81/comments"])
+    again, page_again = about_merged(fake, path)
+    assert again == []
+    assert plain == page == page_again
+    assert "$1.50" in plain and "+120 -30" in plain
+    assert [f.name for f in tmp_path.iterdir()] == [dash.KEPT]  # no temporary file is left
+
+
+def test_a_changed_pr_is_read_again_and_shows_its_new_cost(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    about_merged(fake, path)
+    fake.routes[f"{R}/{MERGED}"][0]["updated_at"] = ago(hours=1)
+    fake.set("issues/80/comments", [comment(cost_comment("9.75"), ago(hours=1))])
+    calls, page = about_merged(fake, path)
+    assert calls == ALL_80
+    assert "$9.75" in page and "$1.50" not in page
+    assert about_merged(fake, path) == ([], page)
+
+
+def test_what_was_read_without_the_details_does_not_stand_in_for_them(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    about_merged(fake, path)
+    calls, page = about_merged(fake, path, days=45)  # now #81 is inside the window
+    assert calls == ["issues/81/comments", "issues/81/events", "pulls/81"]
+    assert page == about_merged(fake, None, days=45)[1]
+
+
+@pytest.mark.parametrize("refused", ALL_80)
+def test_a_result_with_a_refused_request_is_not_kept(tmp_path, refused):
+    class Refusing(FakeGh):
+        refuse = True
+
+        def __call__(self, path: str, *args: str) -> Any:
+            if self.refuse and path.split("?")[0] == f"{R}/{refused}":
+                self.calls.append(path)
+                raise orc.GhError(1, ["gh", "api", path], "", "gh: rate limit (HTTP 403)")
+            return super().__call__(path, *args)
+
+    fake, path = Refusing(), tmp_path / dash.KEPT
+    fake.routes |= two_merged().routes
+    about_merged(fake, path)
+    fake.refuse = False
+    calls, page = about_merged(fake, path)
+    assert calls == ALL_80
+    assert page == about_merged(fake, None)[1]
+    assert about_merged(fake, path)[0] == []
+
+
+def test_a_pr_without_a_cost_is_kept(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    fake.set("issues/80/comments", [comment("Nice", ago(days=1))])
+    about_merged(fake, path)
+    calls, page = about_merged(fake, path)
+    assert calls == [] and "No cost recorded" in page
+
+
+def broken(change: Any) -> Any:
+    def apply(text: str) -> str:
+        saved = json.loads(text)
+        change(saved)
+        return json.dumps(saved)
+
+    return apply
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda text: "",
+        lambda text: text[:-20],
+        lambda text: "[]",
+        broken(lambda s: s.update(format=0)),
+        broken(lambda s: s.pop("format")),
+        broken(lambda s: s.update(repo="acme/other")),
+        broken(lambda s: s.update(pulls=[1])),
+        broken(lambda s: s.update(pulls=dict.fromkeys(s["pulls"]))),
+        broken(lambda s: [e.update(facts={}) for e in s["pulls"].values()]),
+        broken(lambda s: [e.update(facts={"cost": "x"}) for e in s["pulls"].values()]),
+        broken(lambda s: [e["facts"].update(cost=None) for e in s["pulls"].values()]),
+    ],
+)
+def test_a_broken_or_foreign_file_is_ignored_and_replaced(tmp_path, spoil):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    first, page = about_merged(fake, path)
+    path.write_text(spoil(path.read_text()))
+    assert about_merged(fake, path) == (first, page)
+    assert about_merged(fake, path) == ([], page)
+
+
+def test_a_file_that_is_not_text_is_ignored(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    path.write_bytes(b"\xff\xfe\x00")
+    assert len(about_merged(fake, path)[0]) == 5
+    assert about_merged(fake, path)[0] == []
+
+
+def test_a_file_that_cannot_be_written_only_costs_the_requests(tmp_path, capsys):
+    fake, path = two_merged(), tmp_path / "missing" / dash.KEPT
+    first, page = about_merged(fake, path)
+    assert page == about_merged(fake, None)[1]
+    assert about_merged(fake, path)[0] == first
+    assert "can't keep what was read" in capsys.readouterr().err
+
+
+def test_a_failed_rename_leaves_no_temporary_file(tmp_path):
+    path = tmp_path / dash.KEPT
+    path.mkdir()  # a file can't replace a folder
+    about_merged(two_merged(), path)
+    assert [f.name for f in tmp_path.iterdir()] == [dash.KEPT]
+
+
+def test_a_pr_no_longer_listed_is_dropped(tmp_path):
+    fake, path = two_merged(), tmp_path / dash.KEPT
+    about_merged(fake, path)
+    assert set(json.loads(path.read_text())["pulls"]) == {"80 full", "81 cost"}
+    fake.routes[f"{R}/{MERGED}"].pop()
+    about_merged(fake, path)
+    assert set(json.loads(path.read_text())["pulls"]) == {"80 full"}
 
 
 def test_long_text_is_cut_at_a_word() -> None:

@@ -9,16 +9,19 @@ GitHub is reached through `gh api` (REST only), like `orchestrate.py`, which thi
 rules about whose text counts (old#638): an issue or PR opened by someone without write access is
 counted, never shown, and no issue or PR body appears on the page except the question block of a
 trusted comment. A refused lookup for one issue or PR leaves its detail out; only the lists
-themselves (open issues and PRs, merged PRs, milestones) are needed. Every value goes through
-`html.escape`; the data is rendered here, not in the page's script (which only rewrites times into
-the viewer's zone).
+themselves (open issues and PRs, merged PRs, milestones) are needed. What was read of a merged PR
+is kept in the clone's git directory and read again only once the PR changes (#580). Every value
+goes through `html.escape`; the data is rendered here, not in the page's script (which only rewrites
+times into the viewer's zone).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import html
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -47,6 +50,9 @@ ACTIVE = timedelta(hours=12)
 WEEKS = 8
 MAX_COST = Decimal(1_000_000)  # a recorded cost beyond this is a broken comment, not a cost
 PARALLEL = 8  # `gh api` calls at once for the merged PRs (one by one took minutes)
+SIZE = ("additions", "deletions", "changed_files", "commits")
+KEPT = "dashboard-finished.json"  # in the clone's git directory
+KEPT_FORMAT = 1  # raise it when `read_facts` gives something else, or whose text counts changes
 
 
 def attempt(fn: Callable[..., Any], *args: Any) -> Any:
@@ -138,54 +144,136 @@ def week_start(when: datetime) -> datetime:
     return day - timedelta(days=day.weekday())
 
 
-def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
+def read_facts(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
+    """What `finished` needs of a merged PR beyond the list of PRs, as plain JSON. A part whose
+    request was refused is None, unlike one that is empty."""
     number = pull["number"]
+    comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{number}")
+    facts: dict[str, Any] = {
+        "cost": None
+        if comments is None
+        else [{"body": c["body"]} for c in comments if COST_MARK in (c.get("body") or "")]
+    }
+    if not in_window:
+        return facts
+    detail = attempt(gh, f"{R}/pulls/{number}")
+    events = attempt(gh_pages, gh, f"{R}/issues/{number}/events")
+    closes = closed_issues(pull.get("body"))
+    said = attempt(orc.trusted_comments, gh, f"{R}/issues/{closes[0][0]}") if closes else []
+    return facts | {
+        "size": None if detail is None else {name: detail.get(name) for name in SIZE},
+        "ready": None
+        if events is None
+        else [e["created_at"] for e in events if e.get("event") == "ready_for_review"],
+        "claims": None
+        if said is None
+        else [
+            orc.said_at(c) for c in said if (c.get("body") or "").lstrip().startswith("Claimed:")
+        ],
+    }
+
+
+def finished_item(pull: dict[str, Any], facts: dict[str, Any], in_window: bool) -> dict[str, Any]:
     merged = orc.stamp(pull["merged_at"])
     opened = orc.stamp(pull["created_at"])
     item: dict[str, Any] = {
-        "number": number,
+        "number": pull["number"],
         "title": orc.clean(pull["title"]),
         "merged": merged,
         "opened": opened,
-        "cost": parse_cost(attempt(orc.trusted_comments, gh, f"{R}/issues/{number}") or []),
+        "cost": parse_cost(facts["cost"] or []),
     }
     if not in_window:
         return item
-    detail = attempt(gh, f"{R}/pulls/{number}") or {}
-    events = attempt(gh_pages, gh, f"{R}/issues/{number}/events")
-    ready = [
-        orc.stamp(e["created_at"]) for e in events or [] if e.get("event") == "ready_for_review"
-    ]
-    closes = closed_issues(pull.get("body"))
-    claimed = None
-    comments: list[dict[str, Any]] | None = []
-    if closes:
-        comments = attempt(orc.trusted_comments, gh, f"{R}/issues/{closes[0][0]}")
-        claims = [
-            orc.stamp(orc.said_at(c))
-            for c in comments or []
-            if (c.get("body") or "").lstrip().startswith("Claimed:")
-        ]
-        # The claim this PR came from: the latest before it opened (an issue can be released
-        # and claimed again, or take several PRs), else the first one.
-        before = [c for c in claims if c <= opened]
-        claimed = max(before) if before else min(claims, default=None)
+    size = facts["size"] or dict.fromkeys(SIZE)
+    ready = [orc.stamp(t) for t in facts["ready"] or []]
+    claims = [orc.stamp(t) for t in facts["claims"] or []]
+    # The claim this PR came from: the latest before it opened (an issue can be released
+    # and claimed again, or take several PRs), else the first one.
+    before = [c for c in claims if c <= opened]
+    claimed = max(before) if before else min(claims, default=None)
     item |= {
-        "additions": detail.get("additions"),
-        "deletions": detail.get("deletions"),
-        "files": detail.get("changed_files"),
-        "commits": detail.get("commits"),
-        "closes": closes,
+        "additions": size["additions"],
+        "deletions": size["deletions"],
+        "files": size["changed_files"],
+        "commits": size["commits"],
+        "closes": closed_issues(pull.get("body")),
         "to_merge": merged - opened,
         "ready_to_merge": merged - (max(ready) if ready else opened),
         "claim_to_merge": merged - claimed if claimed else None,
         # What tells when it was claimed or marked ready was refused, so a time above is missing.
-        "unread": events is None or comments is None,
+        "unread": facts["ready"] is None or facts["claims"] is None,
     }
     return item
 
 
-def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) -> dict[str, Any]:
+def finished(gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
+    """A merged PR as the page shows it, read from GitHub now (`scripts/retro.py` uses it too)."""
+    return finished_item(pull, read_facts(gh, pull, in_window), in_window)
+
+
+class Kept:
+    """What earlier builds read of the merged PRs, in one file for all the clone's worktrees
+    (#580), so that a build asks GitHub only about PRs that changed since (a later comment moves
+    `updated_at`). Without a usable file everything is read from GitHub."""
+
+    def __init__(self, path: Path | None, repo: str) -> None:
+        self.path = path
+        self.repo = repo
+        self.old: dict[str, Any] = {}
+        self.new: dict[str, Any] = {}  # only what this build used: PRs no longer listed drop out
+        if path is None:
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if (saved["format"], saved["repo"]) == (KEPT_FORMAT, repo):
+                self.old = dict(saved["pulls"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # none yet, broken, or not ours
+
+    def finished(self, gh: Gh, pull: dict[str, Any], in_window: bool) -> dict[str, Any]:
+        key = f"{pull['number']} {'full' if in_window else 'cost'}"
+        try:
+            entry = self.old[key]
+            if entry["updated_at"] == pull["updated_at"] and None not in entry["facts"].values():
+                item = finished_item(pull, entry["facts"], in_window)
+                self.new[key] = entry
+                return item
+        except (KeyError, ValueError, TypeError, AttributeError):
+            pass  # not kept, or broken
+        facts = read_facts(gh, pull, in_window)
+        if None not in facts.values():  # nothing was refused
+            self.new[key] = {"updated_at": pull["updated_at"], "facts": facts}
+        return finished_item(pull, facts, in_window)
+
+    def save(self) -> None:
+        """Through a rename, as several workers may build the page at once."""
+        if self.path is None or self.new == self.old:
+            return
+        text = json.dumps({"format": KEPT_FORMAT, "repo": self.repo, "pulls": self.new})
+        temporary = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        try:
+            temporary.write_text(text, encoding="utf-8")
+            temporary.replace(self.path)
+        except OSError as error:
+            print(f"can't keep what was read of the merged PRs: {error}", file=sys.stderr)
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+
+def kept_path() -> Path | None:
+    try:
+        return orc.git_dir() / KEPT
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def collect(
+    gh: Gh = orc.gh_api,
+    now: datetime | None = None,
+    days: int = 30,
+    kept_file: Path | None = None,
+) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     full_name = gh(R)["full_name"]
     raw_issues = [i for i in gh_pages(gh, f"{R}/issues?state=open") if "pull_request" not in i]
@@ -294,10 +382,14 @@ def collect(gh: Gh = orc.gh_api, now: datetime | None = None, days: int = 30) ->
             shown.append(p)
         elif orc.stamp(p["merged_at"]) >= window_start:
             hidden_merged += 1
+    kept = Kept(kept_file, full_name)
     with ThreadPoolExecutor(PARALLEL) as pool:
         done = list(
-            pool.map(lambda p: finished(gh, p, orc.stamp(p["merged_at"]) >= window_start), shown)
+            pool.map(
+                lambda p: kept.finished(gh, p, orc.stamp(p["merged_at"]) >= window_start), shown
+            )
         )
+    kept.save()
     recent = [d for d in done if d["merged"] >= window_start]
 
     weekly = []
@@ -827,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--days", type=int, default=30, help="window for finished work")
     args = parser.parse_args(argv)
-    page = render(collect(orc.gh_api, datetime.now(UTC), args.days))
+    page = render(collect(orc.gh_api, datetime.now(UTC), args.days, kept_path()))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page, encoding="utf-8")
     print(f"wrote {args.out}")
