@@ -13,7 +13,10 @@ from sqlalchemy.orm import Session
 
 from tik.connector.oauth import Caller
 from tik.connector.permissions import Permission
-from tik.db.models import Account, LoanNotice, LoanYear, Security
+from tik.db.models import Account, Import, LoanNotice, LoanYear, Security
+from tik.importers.manual import MANUAL_PREFIX
+from tik.ingest.added_rows import is_sent
+from tik.ingest.staging import FETCHED
 
 HIDDEN = "•••"
 PART = 4  # this many digits of a number in a row say too much
@@ -53,34 +56,104 @@ def _digits(text: str) -> str:
 
 def _spaced(number: str) -> str:
     """A number with other separators, or none, between its characters. Digits that go on from
-    its own at either end are taken too: cut off from them, they would no longer be found."""
+    its own at either end are taken too: cut off from them, they would no longer be found. The
+    group `own` is the number alone."""
     characters = [c for c in number if c.isalnum()]
     before = rf"(?:\d{_BETWEEN})*" if characters[0].isdigit() else ""
     after = rf"(?:{_BETWEEN}\d)*" if characters[-1].isdigit() else ""
-    return before + _BETWEEN.join(map(re.escape, characters)) + after
+    return f"{before}(?P<own>{_BETWEEN.join(map(re.escape, characters))}){after}"
+
+
+type Span = tuple[int, int]
+
+
+def _every(pattern: str, text: str) -> list[re.Match[str]]:
+    """Every match, also one that begins inside another."""
+    compiled, found, at = re.compile(pattern, re.IGNORECASE), [], 0
+    while m := compiled.search(text, at):
+        found.append(m)
+        at = m.start() + 1
+    return found
+
+
+def _parts(numbers: list[str]) -> set[str]:
+    found = set()
+    for digits in map(_digits, numbers):
+        size = min(PART, len(digits))
+        if size > 1:
+            found |= {digits[i : i + size] for i in range(len(digits) - size + 1)}
+    return found
+
+
+def _own(text: str, numbers: list[str]) -> list[Span]:
+    """Where one of the account numbers stands in `text`, and each run of digits beside or without
+    one that has a digit of a part (`_parts`). A run goes on over the numbers in it, but what only
+    stands beside one, as a year does, isn't taken with it."""
+    whole: list[Span] = []
+    for number in filter(None, numbers):
+        as_is = {m.span() for m in _every(re.escape(number), text)}
+        whole += as_is
+        if any(c.isalpha() for c in number):  # one of digits only is found by its runs
+            spaced = _every(_spaced(number), text)
+            whole += [
+                m.span()
+                for m in spaced
+                if not any(i <= m.start("own") and m.end("own") <= j for i, j in as_is)
+            ]
+    parts, touched = _parts(numbers), set()
+    for run in _DIGITS.finditer(text):
+        at, digits = [i for i in range(*run.span()) if text[i].isdigit()], _digits(run[0])
+        for part in parts:
+            for i in range(len(digits) - len(part) + 1):
+                if digits.startswith(part, i):
+                    touched.update(at[i : i + len(part)])
+    rest = list(text)
+    for start, stop in whole:
+        rest[start:stop] = "x" * (stop - start)
+    beside = [m.span() for m in _DIGITS.finditer("".join(rest))]
+    return whole + [span for span in beside if touched.intersection(range(*span))]
+
+
+def _long(text: str) -> list[Span]:
+    return [m.span() for m in _DIGITS.finditer(text) if len(_digits(m[0])) >= PART]
+
+
+def _hide(text: str, spans: list[Span]) -> str:
+    """`text` with one sign for each stretch that `spans` cover together. They are all found in the
+    text as it is, so which is found first changes nothing."""
+    out: list[str] = []
+    end = 0
+    for start, stop in sorted(spans):
+        if start > end or not out:
+            out += [text[end:start], HIDDEN]
+        end = max(end, stop)
+    return "".join([*out, text[end:]])
+
+
+def _hide_own(text: str, numbers: list[str], others: list[Span]) -> str:
+    """`text` without the account numbers in it, nor what is at `others`."""
+    text, parts = _hide(text, _own(text, numbers) + others), _parts(numbers)
+    # The digits left on both sides of what is hidden can be a part together.
+    return _DIGITS.sub(lambda m: HIDDEN if any(p in _digits(m[0]) for p in parts) else m[0], text)
 
 
 def hide_parts(text: str, numbers: list[str]) -> str:
     """`text` without the account numbers in it, nor `PART` digits in a row of one."""
-    for number in filter(None, numbers):
-        text = re.sub(re.escape(number), HIDDEN, text, flags=re.IGNORECASE)
-    for number in numbers:
-        if any(c.isalpha() for c in number):  # one of digits only is found by its runs, below
-            text = re.sub(_spaced(number), HIDDEN, text, flags=re.IGNORECASE)
-    parts = set()
-    for number in numbers:
-        digits = _digits(number)
-        size = min(PART, len(digits))
-        parts |= (
-            {digits[i : i + size] for i in range(len(digits) - size + 1)} if size > 1 else set()
-        )
-    return _DIGITS.sub(lambda m: HIDDEN if any(p in _digits(m[0]) for p in parts) else m[0], text)
+    return _hide_own(text, numbers, [])
 
 
 def hide_long_numbers(text: str) -> str:
-    """A report's free text without its longer numbers: any may be an account's, also one tik
-    doesn't know."""
-    return _DIGITS.sub(lambda m: HIDDEN if len(_digits(m[0])) >= PART else m[0], text)
+    """A text without its longer numbers: any may be an account's, also one tik doesn't know."""
+    return _hide(text, _long(text))
+
+
+def may_be_assistants(file: Import) -> bool:
+    """Whether an assistant may have written the file's words: one that it sent, or a manual file,
+    which anyone can write for the person to add. Not a report that tik fetched itself, also when an
+    assistant asked for it."""
+    if (file.parser_version or "").startswith(MANUAL_PREFIX):
+        return True
+    return is_sent(file) and (file.summary_json or {}).get(FETCHED) is None
 
 
 class Names:
@@ -100,8 +173,7 @@ class Names:
             numbers |= set(
                 session.scalars(select(column).where(account_id.in_([a.id for a in accounts])))
             )
-        # Longest first: a shorter one inside it would leave the rest of it in the name.
-        self._numbers = sorted(numbers, key=lambda n: (-len(n), n))
+        self._numbers = sorted(numbers)
         self._stored = {a.id: a.display_name for a in accounts}
         self._shown = {
             i: name if self.details else hide_parts(name, self._numbers)
@@ -146,8 +218,14 @@ class Names:
         """A track's name in a report: its other numbers (ages, a mix) tell tracks apart."""
         return self.typed(name)
 
-    def report_text(self, text: str) -> str:
-        return text if self.details else hide_long_numbers(text)
+    def report_text(self, text: str, *, by_assistant: bool) -> str:
+        """A report's free text: its longer numbers are hidden, and the accounts' own that have
+        letters in them. `by_assistant`: an assistant may have written it (`may_be_assistants`). It
+        is then read back as in `note`, whatever the accounts' own are."""
+        if self.details:
+            return text
+        own = [] if by_assistant else [n for n in self._numbers if any(c.isalpha() for c in n)]
+        return _hide_own(text, own, _long(text))
 
     def note(self, text: str, rows: str | None = None) -> str:
         """tik's own words about what an assistant sent, which can repeat a part of it. Which longer

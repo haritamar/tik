@@ -305,6 +305,30 @@ def test_without_details_no_file_name_or_account_number(ready: Assistant) -> Non
     assert f"report {number}.xlsx" in said and f"account number {own}" in said
 
 
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_files_own_name_for_its_account(ready: Assistant, sent: bool) -> None:
+    """The report's words, so a number with letters is hidden in them, but not in a file that an
+    assistant sent: that would tell it whether its guess is one."""
+    a, name = ready, "Fund ab-1c 2d/3"
+    file = add(a, SPARK)
+    with db(a.browser.client).sessions.begin() as s:
+        brokerage(s, s.get_one(Portfolio, pid(a.browser)), "Mine", "AB1C2D3")
+        imp = s.get_one(Import, file["id"])
+        summary = {**(imp.summary_json or {}), "account_name": name}
+        imp.summary_json = {**summary, "sent": True, "assistant": "Helper"} if sent else summary
+        preview = dict(imp.preview_json or {})
+        question = {**preview["account_question"], "default_name": name}
+        imp.preview_json = {**preview, "account_question": question}
+    shown_as = name if sent else "Fund •••"
+    [q] = by_kind(a)["file_account"]
+    assert f'it is called "{shown_as}"' in str(q["answers"])
+    [said] = propose(a, sends(file, "account", answer="new", new_account={"kind": "gemel"}))
+    assert f'A new account, "{shown_as}"' in said["says"]
+    assert f'a new account, "{shown_as}"' in result(a, "list_prepared")[1]
+    [p] = shown(a)
+    assert p["answer"]["name"] == name  # the person sees it whole
+
+
 # --- when a proposal ends ------------------------------------------------------------------------
 
 
