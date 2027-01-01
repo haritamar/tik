@@ -14,7 +14,7 @@ RUN npm run build
 
 # Stage 2: the Python environment, without dev tools. It stays at /app/backend, because tik
 # finds the alembic config and the built frontend relative to its source tree.
-FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS backend
+FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS backend
 COPY --from=ghcr.io/astral-sh/uv:0.11@sha256:77280f2f771df71f90786c314fe1bbc1e023feac652969bbf139c280babf2eb7 /uv /usr/local/bin/uv
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 WORKDIR /app/backend
@@ -24,7 +24,7 @@ COPY backend/ ./
 RUN uv sync --locked --no-dev
 
 # Stage 3: the runtime, as a user without rights.
-FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 # The PGDG signing key is checked against its published fingerprint
 # (https://www.postgresql.org/download/linux/debian/) before apt trusts it, and the client is
 # pinned to a minor release (any Debian rebuild of it, since PGDG drops old builds). Dependabot
