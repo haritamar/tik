@@ -5,7 +5,7 @@
 # (command `tik`, args `migrate --grant-app-role`). Build: `docker build -t tik .`
 
 # Stage 1: the frontend. The Node version follows .nvmrc (a major, e.g. 22).
-FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS frontend
+FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS frontend
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
